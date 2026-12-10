@@ -98,6 +98,7 @@ interface HomeTabProps {
   cropYear?: string;
   checkerName?: string;
   checkerEmployeeId?: string | null;
+  employeeDivisionGroup?: string;
   onSaveWeeklyPartnerReport?: (params: {
     partnerId: string;
     partnerName?: string;
@@ -213,6 +214,7 @@ export default function HomeTab({
   cropYear = "FY2026",
   checkerName = "",
   checkerEmployeeId = null,
+  employeeDivisionGroup = "",
   onSaveWeeklyPartnerReport,
   onReconcileMonthEndPartnerHybrid,
 }: HomeTabProps) {
@@ -244,6 +246,35 @@ export default function HomeTab({
     text: string;
   } | null>(null);
   const hybridCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  // Determine allowed crops based on active employee's division group:
+  // - Field Corn => ["Field Corn"]
+  // - Vegetables (or Fresh Corn) => ["Fresh Corn", "Vegetables"]
+  // - All / empty => all crops
+  const allowedCrops = useMemo<DivisionStrict[]>(() => {
+    const norm = String(employeeDivisionGroup || "").trim().toLowerCase();
+    if (!norm || norm === "all") {
+      return [...CROP_OPTIONS] as DivisionStrict[];
+    }
+    if (norm.includes("field")) {
+      return ["Field Corn"];
+    }
+    if (norm.includes("veg") || norm.includes("fresh")) {
+      return ["Fresh Corn", "Vegetables"];
+    }
+    return [...CROP_OPTIONS] as DivisionStrict[];
+  }, [employeeDivisionGroup]);
+
+  const effectiveWeeklyCrop: DivisionStrict = allowedCrops.includes(selectedWeeklyCrop)
+    ? selectedWeeklyCrop
+    : allowedCrops[0];
+
+  // Keep manualCrop synced inside allowedCrops
+  useEffect(() => {
+    if (!allowedCrops.includes(manualCrop as DivisionStrict)) {
+      setManualCrop(allowedCrops[0]);
+    }
+  }, [allowedCrops, manualCrop, setManualCrop]);
 
   const monthWeekRanges = useMemo(
     () => getWeekRangesForMonth(activeInputMonthKey, activeWeekConfig),
@@ -421,14 +452,19 @@ export default function HomeTab({
         lotRowsForPartnerHybrid: entry.lotRows,
         monthKey: activeInputMonthKey,
       });
-      // Only include in summary if there is activity/opening/weekly/lots
+      // Only include in summary if there is activity/opening/weekly/lots AND matches employee's allowed crops
+      const effectiveCrop = toStrictDivision(
+        hybridCatalogLookup.byCleanName.get(entry.hybridKey)?.crop_type || entry.cropType,
+      );
       if (
-        entry.lotRows.length > 0 ||
-        reconciliation.hasWeeklyReport ||
-        effectiveOpening > 0
+        (entry.lotRows.length > 0 ||
+          reconciliation.hasWeeklyReport ||
+          effectiveOpening > 0) &&
+        allowedCrops.includes(effectiveCrop)
       ) {
         list.push({
           ...entry,
+          cropType: effectiveCrop,
           openingKg: effectiveOpening,
           reconciliation,
         });
@@ -448,15 +484,20 @@ export default function HomeTab({
     selectedPartnerId,
     weeklyPartnerReports,
     activeInputMonthKey,
+    allowedCrops,
   ]);
 
-  // Default weekly crop selection to the partner's division when switching partners
+  // Default weekly crop selection to the partner's division (constrained to employee's allowedCrops)
   useEffect(() => {
     const rawDiv = String(selectedKioskObj?.division_group || "").trim();
-    if (rawDiv && rawDiv.toLowerCase() !== "all") {
-      setSelectedWeeklyCrop(toStrictDivision(rawDiv));
-    }
-  }, [selectedPartnerId, selectedKioskObj?.division_group]);
+    const preferred =
+      rawDiv && rawDiv.toLowerCase() !== "all"
+        ? toStrictDivision(rawDiv)
+        : allowedCrops[0];
+    setSelectedWeeklyCrop(
+      allowedCrops.includes(preferred) ? preferred : allowedCrops[0],
+    );
+  }, [selectedPartnerId, selectedKioskObj?.division_group, allowedCrops]);
 
   // Reset inline weekly drafts whenever partner/month/week changes
   useEffect(() => {
@@ -587,7 +628,18 @@ export default function HomeTab({
     activeInputWeekKey,
   ]);
 
-  const cropHybridsList = hybridsByCrop[selectedWeeklyCrop] || [];
+  const cropHybridsList = hybridsByCrop[effectiveWeeklyCrop] || [];
+
+  const filteredMaterialsList = useMemo(() => {
+    if (allowedCrops.length >= CROP_OPTIONS.length || (hybridsCatalog || []).length === 0) {
+      return materialsList;
+    }
+    return materialsList.filter((mat) => {
+      const catMatch = hybridCatalogLookup.byCleanName.get(cleanForMatch(mat));
+      if (!catMatch?.crop_type) return false;
+      return allowedCrops.includes(toStrictDivision(catMatch.crop_type));
+    });
+  }, [materialsList, hybridsCatalog, hybridCatalogLookup, allowedCrops]);
 
   const filteredCropHybridsList = useMemo(() => {
     const sq = weeklyHybridSearch.trim().toLowerCase();
@@ -830,7 +882,7 @@ export default function HomeTab({
         partnerName: selectedKiosk,
         hybridId: catalogMatch?.doc_id || null,
         hybridName: resolvedName,
-        cropType: selectedWeeklyCrop,
+        cropType: effectiveWeeklyCrop,
         employeeId: checkerEmployeeId || selectedKioskObj?.pic_employee_id || null,
         checkerName,
         monthKey: activeInputMonthKey,
@@ -847,7 +899,7 @@ export default function HomeTab({
       setShowCustomHybridForm(false);
       setWeeklyFeedback({
         type: "success",
-        text: `Varietas ${resolvedName} (${selectedWeeklyCrop}) tersimpan untuk ${activeInputWeekKey.toUpperCase()}.`,
+        text: `Varietas ${resolvedName} (${effectiveWeeklyCrop}) tersimpan untuk ${activeInputWeekKey.toUpperCase()}.`,
       });
     } catch (err: any) {
       setWeeklyFeedback({
@@ -866,9 +918,12 @@ export default function HomeTab({
     const cleanTarget = cleanForMatch(hybridName);
     const catMatch = hybridCatalogLookup.byCleanName.get(cleanTarget);
     const sumMatch = partnerSummaryByKey.get(cleanTarget);
-    const targetCrop = toStrictDivision(
-      catMatch?.crop_type || sumMatch?.cropType || selectedWeeklyCrop,
+    const targetCropRaw = toStrictDivision(
+      catMatch?.crop_type || sumMatch?.cropType || effectiveWeeklyCrop,
     );
+    const targetCrop = allowedCrops.includes(targetCropRaw)
+      ? targetCropRaw
+      : allowedCrops[0];
     setSelectedWeeklyCrop(targetCrop);
     setWeeklyHybridSearch("");
     setHighlightedHybridKey(cleanTarget);
@@ -1115,19 +1170,32 @@ export default function HomeTab({
                   </div>
                 </div>
 
-                {/* Crops Selector Pills (immediately switches displayed hybrid list) */}
+                {/* Crops Selector Pills (scoped by employee division group) */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
                       Pilihan Crops (Tampilkan Semua Hybrid)
                     </label>
                     <span className="text-[10px] font-semibold text-[#635b6e]">
                       Mitra: <strong className="text-[#181a2c]">{selectedKiosk}</strong>
+                      {employeeDivisionGroup && employeeDivisionGroup.toLowerCase() !== "all" && (
+                        <span className="ml-1.5 text-primary">
+                          · Divisi: {employeeDivisionGroup}
+                        </span>
+                      )}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(CROP_OPTIONS as readonly DivisionStrict[]).map((crop) => {
-                      const isSel = selectedWeeklyCrop === crop;
+                  <div
+                    className={`grid gap-2 ${
+                      allowedCrops.length === 1
+                        ? "grid-cols-1"
+                        : allowedCrops.length === 2
+                          ? "grid-cols-2"
+                          : "grid-cols-3"
+                    }`}
+                  >
+                    {allowedCrops.map((crop) => {
+                      const isSel = effectiveWeeklyCrop === crop;
                       const count = (hybridsByCrop[crop] || []).length;
                       return (
                         <button
@@ -1169,7 +1237,7 @@ export default function HomeTab({
                       type="text"
                       value={weeklyHybridSearch}
                       onChange={(e) => setWeeklyHybridSearch(e.target.value)}
-                      placeholder={`Cari hybrid di ${selectedWeeklyCrop}...`}
+                      placeholder={`Cari hybrid di ${effectiveWeeklyCrop}...`}
                       className="w-full h-10 bg-[#fbf8ff] border border-[#e6e7f7] rounded-xl pl-9 pr-8 text-xs font-semibold text-[#181a2c] outline-none focus:border-primary"
                     />
                     {weeklyHybridSearch && (
@@ -1228,7 +1296,7 @@ export default function HomeTab({
                 {filteredCropHybridsList.length === 0 ? (
                   <div className="bg-white rounded-[24px] border border-[#e6e7f7] p-8 text-center text-xs text-[#8E94B7]">
                     {cropHybridsList.length === 0
-                      ? `Belum ada daftar hybrid untuk komoditas ${selectedWeeklyCrop} di katalog.`
+                      ? `Belum ada daftar hybrid untuk komoditas ${effectiveWeeklyCrop} di katalog.`
                       : `Tidak ada hybrid yang cocok dengan "${weeklyHybridSearch}".`}
                   </div>
                 ) : (
@@ -1471,7 +1539,7 @@ export default function HomeTab({
                     <span className="material-symbols-outlined text-[17px] text-primary">
                       add_circle
                     </span>
-                    Input Varietas Lain di Luar Katalog ({selectedWeeklyCrop})
+                    Input Varietas Lain di Luar Katalog ({effectiveWeeklyCrop})
                   </span>
                   <span className="material-symbols-outlined text-[18px] text-[#8E94B7]">
                     {showCustomHybridForm ? "expand_less" : "expand_more"}
@@ -1484,7 +1552,7 @@ export default function HomeTab({
                       type="text"
                       value={customHybridName}
                       onChange={(e) => setCustomHybridName(e.target.value)}
-                      placeholder={`Ketik Nama Hybrid Baru (${selectedWeeklyCrop})...`}
+                      placeholder={`Ketik Nama Hybrid Baru (${effectiveWeeklyCrop})...`}
                       className="w-full h-10 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-3.5 font-bold text-xs text-[#111] outline-none focus:border-primary"
                     />
                     <div className="grid grid-cols-2 gap-2.5">
@@ -1893,7 +1961,7 @@ export default function HomeTab({
                             required
                           >
                             <option value="">-- Pilih Hybrid / Varietas --</option>
-                            {materialsList.map((mat) => (
+                            {filteredMaterialsList.map((mat) => (
                               <option key={mat} value={mat}>
                                 {mat}
                               </option>
@@ -1924,12 +1992,12 @@ export default function HomeTab({
                         </label>
                         <div className="relative">
                           <select
-                            value={manualCrop}
+                            value={allowedCrops.includes(manualCrop as DivisionStrict) ? manualCrop : allowedCrops[0]}
                             onChange={(e) => setManualCrop(e.target.value)}
                             className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-4 font-bold text-xs text-[#111] outline-none focus:border-primary transition-all appearance-none pr-10"
                             required
                           >
-                            {CROP_OPTIONS.map((crop) => (
+                            {allowedCrops.map((crop) => (
                               <option key={crop} value={crop}>
                                 {crop}
                               </option>

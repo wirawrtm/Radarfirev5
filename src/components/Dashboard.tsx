@@ -7891,6 +7891,13 @@ const Dashboard = ({
             cropYear={activeWeekConfig?.crop_year || "FY2026"}
             checkerName={userData?.name || ""}
             checkerEmployeeId={userData?.doc_id || null}
+            employeeDivisionGroup={String(
+              teamScope?.rootEmp?.division_group ||
+                teamScope?.rootEmp?.group ||
+                userData?.group ||
+                userData?.division ||
+                "",
+            ).trim()}
             onSaveWeeklyPartnerReport={saveWeeklyPartnerReport}
             onReconcileMonthEndPartnerHybrid={reconcileMonthEndPartnerHybrid}
           />
