@@ -1,0 +1,726 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PRIMITIVES & SECURITY HELPERS (EXCLUSIVE SOLE ACCOUNT ACCESS)
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'villatama11@gmail.com' ||
+        request.auth.token.email == 'vilab2325@gmail.com' ||
+        request.auth.token.email == 'wirabatik@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isOptId(val) {
+      return val == null || isValidId(val);
+    }
+
+    function isValidDivision(val) {
+      return val is string && val in ['Field Corn', 'Fresh Corn', 'Vegetables'];
+    }
+
+    function isValidDivisionOrAll(val) {
+      return val is string && val in ['Field Corn', 'Fresh Corn', 'Vegetables', 'All'];
+    }
+
+    function isValidWeekCell(w) {
+      return w is map &&
+        w.size() == 5 &&
+        w.keys().hasAll(['in', 'idle', 'pog', 'visit_date', 'updated_by']) &&
+        w.keys().hasOnly(['in', 'idle', 'pog', 'visit_date', 'updated_by']) &&
+        (w['in'] is int || w['in'] is float) && w['in'] >= 0 &&
+        (w['idle'] is int || w['idle'] is float) && w['idle'] >= -100000000 && w['idle'] <= 100000000 &&
+        (w['pog'] is int || w['pog'] is float) && w['pog'] >= 0 &&
+        isStr(w['visit_date'], 0, 20) &&
+        w['updated_by'] is string &&
+        w['updated_by'] in ['admin', 'sales'];
+    }
+
+    function isValidWeeksMap(weeks) {
+      return weeks is map &&
+        weeks.keys().hasOnly(['w1', 'w2', 'w3', 'w4']) &&
+        (!('w1' in weeks) || isValidWeekCell(weeks.w1)) &&
+        (!('w2' in weeks) || isValidWeekCell(weeks.w2)) &&
+        (!('w3' in weeks) || isValidWeekCell(weeks.w3)) &&
+        (!('w4' in weeks) || isValidWeekCell(weeks.w4));
+    }
+
+    function isValidMonthCell(cell) {
+      return cell == null || (
+        cell is map &&
+        cell.size() >= 4 &&
+        cell.size() <= 5 &&
+        cell.keys().hasAll(['in', 'idle', 'pog', 'updated_by']) &&
+        cell.keys().hasOnly(['in', 'idle', 'pog', 'updated_by', 'weeks']) &&
+        (cell['in'] is int || cell['in'] is float) && cell['in'] >= 0 &&
+        (cell['idle'] is int || cell['idle'] is float) && cell['idle'] >= -100000000 && cell['idle'] <= 100000000 &&
+        (cell['pog'] is int || cell['pog'] is float) && cell['pog'] >= 0 &&
+        cell['updated_by'] is string &&
+        cell['updated_by'] in ['admin', 'sales'] &&
+        (!('weeks' in cell) || isValidWeeksMap(cell['weeks']))
+      );
+    }
+
+    function isValidWeekRange(r) {
+      return r is map &&
+        r.size() == 2 &&
+        r.keys().hasAll(['start', 'end']) &&
+        r.keys().hasOnly(['start', 'end']) &&
+        isStr(r.start, 8, 12) &&
+        isStr(r.end, 8, 12);
+    }
+
+    function isValidMonthWeekConfig(mc) {
+      return mc is map &&
+        mc.size() == 4 &&
+        mc.keys().hasAll(['w1', 'w2', 'w3', 'w4']) &&
+        mc.keys().hasOnly(['w1', 'w2', 'w3', 'w4']) &&
+        isValidWeekRange(mc.w1) &&
+        isValidWeekRange(mc.w2) &&
+        isValidWeekRange(mc.w3) &&
+        isValidWeekRange(mc.w4);
+    }
+
+    function isValidWeekConfigMonths(m) {
+      return m is map &&
+        m.size() == 12 &&
+        m.keys().hasAll(['apr', 'mei', 'jun', 'jul', 'ags', 'sep', 'okt', 'nov', 'des', 'jan', 'feb', 'mar']) &&
+        m.keys().hasOnly(['apr', 'mei', 'jun', 'jul', 'ags', 'sep', 'okt', 'nov', 'des', 'jan', 'feb', 'mar']) &&
+        isValidMonthWeekConfig(m.apr) &&
+        isValidMonthWeekConfig(m.mei) &&
+        isValidMonthWeekConfig(m.jun) &&
+        isValidMonthWeekConfig(m.jul) &&
+        isValidMonthWeekConfig(m.ags) &&
+        isValidMonthWeekConfig(m.sep) &&
+        isValidMonthWeekConfig(m.okt) &&
+        isValidMonthWeekConfig(m.nov) &&
+        isValidMonthWeekConfig(m.des) &&
+        isValidMonthWeekConfig(m.jan) &&
+        isValidMonthWeekConfig(m.feb) &&
+        isValidMonthWeekConfig(m.mar);
+    }
+
+    function isValidWeekConfig(data) {
+      return data.keys().hasAll(['doc_id', 'crop_year', 'months', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['doc_id', 'crop_year', 'months', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.doc_id) &&
+        isStr(data.crop_year, 4, 12) &&
+        isValidWeekConfigMonths(data.months) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMonthKey(val) {
+      return val is string && val in ['apr', 'mei', 'jun', 'jul', 'ags', 'sep', 'okt', 'nov', 'des', 'jan', 'feb', 'mar'];
+    }
+
+    function isValidWeeklyCommitment(data) {
+      return data.keys().hasAll([
+          'doc_id', 'area', 'crop_type', 'hybrid_name', 'month_key',
+          'w1', 'w2', 'w3', 'w4', 'actual_w1', 'actual_w2', 'actual_w3', 'actual_w4',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'doc_id', 'area', 'crop_type', 'hybrid_name', 'month_key',
+          'w1', 'w2', 'w3', 'w4', 'actual_w1', 'actual_w2', 'actual_w3', 'actual_w4',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.doc_id) &&
+        isStr(data.area, 1, 80) &&
+        isValidDivision(data.crop_type) &&
+        isStr(data.hybrid_name, 1, 100) &&
+        isValidMonthKey(data.month_key) &&
+        data.w1 is number && data.w1 >= 0 && data.w1 <= 100000000 &&
+        data.w2 is number && data.w2 >= 0 && data.w2 <= 100000000 &&
+        data.w3 is number && data.w3 >= 0 && data.w3 <= 100000000 &&
+        data.w4 is number && data.w4 >= 0 && data.w4 <= 100000000 &&
+        data.actual_w1 is number && data.actual_w1 >= 0 && data.actual_w1 <= 100000000 &&
+        data.actual_w2 is number && data.actual_w2 >= 0 && data.actual_w2 <= 100000000 &&
+        data.actual_w3 is number && data.actual_w3 >= 0 && data.actual_w3 <= 100000000 &&
+        data.actual_w4 is number && data.actual_w4 >= 0 && data.actual_w4 <= 100000000 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWeeklyReportWeekCell(w) {
+      return w is map &&
+        w.size() == 5 &&
+        w.keys().hasAll(['in', 'pog', 'ending', 'visit_date', 'updated_by']) &&
+        w.keys().hasOnly(['in', 'pog', 'ending', 'visit_date', 'updated_by']) &&
+        (w['in'] is int || w['in'] is float) && w['in'] >= 0 && w['in'] <= 100000000 &&
+        (w['pog'] is int || w['pog'] is float) && w['pog'] >= 0 && w['pog'] <= 100000000 &&
+        (w['ending'] is int || w['ending'] is float) && w['ending'] >= 0 && w['ending'] <= 100000000 &&
+        isStr(w['visit_date'], 0, 20) &&
+        w['updated_by'] is string &&
+        w['updated_by'] in ['admin', 'sales'];
+    }
+
+    function isValidWeeklyReportMonth(cell) {
+      return cell == null || (
+        cell is map &&
+        cell.size() >= 4 &&
+        cell.size() <= 10 &&
+        cell.keys().hasAll(['total_in', 'total_pog', 'ending_stock', 'status']) &&
+        cell.keys().hasOnly([
+          'w1', 'w2', 'w3', 'w4',
+          'opening_stock', 'total_in', 'total_pog', 'ending_stock',
+          'status', 'reconciled_at'
+        ]) &&
+        (!('w1' in cell) || cell.w1 == null || isValidWeeklyReportWeekCell(cell.w1)) &&
+        (!('w2' in cell) || cell.w2 == null || isValidWeeklyReportWeekCell(cell.w2)) &&
+        (!('w3' in cell) || cell.w3 == null || isValidWeeklyReportWeekCell(cell.w3)) &&
+        (!('w4' in cell) || cell.w4 == null || isValidWeeklyReportWeekCell(cell.w4)) &&
+        (!('opening_stock' in cell) || ((cell.opening_stock is int || cell.opening_stock is float) && cell.opening_stock >= 0 && cell.opening_stock <= 100000000)) &&
+        (cell.total_in is int || cell.total_in is float) && cell.total_in >= 0 && cell.total_in <= 100000000 &&
+        (cell.total_pog is int || cell.total_pog is float) && cell.total_pog >= 0 && cell.total_pog <= 100000000 &&
+        (cell.ending_stock is int || cell.ending_stock is float) && cell.ending_stock >= 0 && cell.ending_stock <= 100000000 &&
+        cell.status is string && cell.status in ['open', 'reconciled'] &&
+        (!('reconciled_at' in cell) || cell.reconciled_at == null || cell.reconciled_at is timestamp)
+      );
+    }
+
+    function isValidWeeklyPartnerReport(data) {
+      return data.keys().hasAll([
+          'doc_id', 'partner_id', 'hybrid_id', 'crop_year', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'doc_id', 'partner_id', 'hybrid_id', 'employee_id', 'crop_year',
+          'apr', 'mei', 'jun', 'jul', 'ags', 'sep', 'okt', 'nov', 'des', 'jan', 'feb', 'mar',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.doc_id) &&
+        isValidId(data.partner_id) &&
+        isValidId(data.hybrid_id) &&
+        (!('employee_id' in data) || isOptId(data.employee_id)) &&
+        isStr(data.crop_year, 4, 12) &&
+        (!('apr' in data) || isValidWeeklyReportMonth(data.apr)) &&
+        (!('mei' in data) || isValidWeeklyReportMonth(data.mei)) &&
+        (!('jun' in data) || isValidWeeklyReportMonth(data.jun)) &&
+        (!('jul' in data) || isValidWeeklyReportMonth(data.jul)) &&
+        (!('ags' in data) || isValidWeeklyReportMonth(data.ags)) &&
+        (!('sep' in data) || isValidWeeklyReportMonth(data.sep)) &&
+        (!('okt' in data) || isValidWeeklyReportMonth(data.okt)) &&
+        (!('nov' in data) || isValidWeeklyReportMonth(data.nov)) &&
+        (!('des' in data) || isValidWeeklyReportMonth(data.des)) &&
+        (!('jan' in data) || isValidWeeklyReportMonth(data.jan)) &&
+        (!('feb' in data) || isValidWeeklyReportMonth(data.feb)) &&
+        (!('mar' in data) || isValidWeeklyReportMonth(data.mar)) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStringList(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (SYNCHRONIZED WITH firebase-blueprint.json)
+    // =========================================================================
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStr(data.email, 3, 120) &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'roleLevel', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'employeeId', 'divisionGroup', 'roleLevel', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStr(data.email, 3, 120) &&
+        isStr(data.displayName, 1, 120) &&
+        (!('employeeId' in data) || isOptStr(data.employeeId, 128)) &&
+        (!('divisionGroup' in data) || isValidDivisionOrAll(data.divisionGroup)) &&
+        data.roleLevel is int && data.roleLevel >= 1 && data.roleLevel <= 5 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRule(data) {
+      return data.keys().hasAll(['doc_id', 'position', 'home', 'partner', 'stock', 'pog', 'overview', 'temp', 'access', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['doc_id', 'position', 'home', 'partner', 'stock', 'pog', 'overview', 'analyze', 'temp', 'access', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.doc_id) &&
+        isStr(data.position, 1, 100) &&
+        data.home is bool &&
+        data.partner is bool &&
+        data.stock is bool &&
+        data.pog is bool &&
+        data.overview is bool &&
+        (!('analyze' in data) || data.analyze is bool) &&
+        data.temp is bool &&
+        data.access is bool &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll([
+          'doc_id', 'username', 'full_name', 'position', 'role_level',
+          'subordinate_ids', 'access_scope_ids', 'division_group',
+          'province', 'area', 'status', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'doc_id', 'username', 'full_name', 'position', 'role_level',
+          'upline_id', 'subordinate_ids', 'access_scope_ids', 'division_group',
+          'province', 'area', 'status', 'picEmail', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.doc_id) &&
+        isStr(data.username, 0, 80) &&
+        isStr(data.full_name, 1, 120) &&
+        isStr(data.position, 1, 100) &&
+        data.role_level is int && data.role_level >= 1 && data.role_level <= 5 &&
+        (!('upline_id' in data) || isOptId(data.upline_id)) &&
+        isValidStringList(data.subordinate_ids, 200) &&
+        isValidStringList(data.access_scope_ids, 200) &&
+        isValidDivisionOrAll(data.division_group) &&
+        isStr(data.province, 0, 80) &&
+        isStr(data.area, 0, 80) &&
+        data.status in ['Aktif', 'Nonaktif'] &&
+        (!('picEmail' in data) || isOptStr(data.picEmail, 120)) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartner(data) {
+      return data.keys().hasAll([
+          'doc_id', 'partner_name', 'category', 'division_group',
+          'province', 'area', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'doc_id', 'partner_name', 'category', 'pic_employee_id', 'pic_name',
+          'division_group', 'province', 'area', 'village', 'city', 'picEmail', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.doc_id) &&
+        isStr(data.partner_name, 1, 160) &&
+        isStr(data.category, 0, 40) &&
+        (!('pic_employee_id' in data) || isOptId(data.pic_employee_id)) &&
+        (!('pic_name' in data) || isOptStr(data.pic_name, 120)) &&
+        isValidDivision(data.division_group) &&
+        isStr(data.province, 0, 80) &&
+        isStr(data.area, 0, 80) &&
+        (!('village' in data) || isOptStr(data.village, 100)) &&
+        (!('city' in data) || isOptStr(data.city, 100)) &&
+        (!('picEmail' in data) || isOptStr(data.picEmail, 120)) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHybrid(data) {
+      return data.keys().hasAll(['doc_id', 'hybrid_name', 'crop_type', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['doc_id', 'hybrid_name', 'sku', 'crop_type', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.doc_id) &&
+        isStr(data.hybrid_name, 1, 100) &&
+        (!('sku' in data) || isOptStr(data.sku, 80)) &&
+        isValidDivision(data.crop_type) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLot(data) {
+      return data.keys().hasAll(['doc_id', 'shipping_date', 'exp_date', 'initial_dr_kg', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['doc_id', 'hybrid_id', 'sku', 'material_description', 'shipping_date', 'exp_date', 'initial_dr_kg', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.doc_id) &&
+        (!('hybrid_id' in data) || isOptId(data.hybrid_id)) &&
+        (!('sku' in data) || isOptStr(data.sku, 80)) &&
+        (!('material_description' in data) || isOptStr(data.material_description, 160)) &&
+        isStr(data.shipping_date, 0, 20) &&
+        isStr(data.exp_date, 0, 20) &&
+        (data.initial_dr_kg is int || data.initial_dr_kg is float) && data.initial_dr_kg >= 0 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDrShipment(data) {
+      return data.keys().hasAll(['doc_id', 'shipping_date', 'lot_no', 'exp_date', 'shipped_qty_kg', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['doc_id', 'shipping_date', 'partner_id', 'lot_no', 'sku', 'material_description', 'customer_name', 'province', 'order_type', 'exp_date', 'shipped_qty_kg', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.doc_id) &&
+        isStr(data.shipping_date, 1, 20) &&
+        (!('partner_id' in data) || isOptId(data.partner_id)) &&
+        isValidId(data.lot_no) &&
+        (!('sku' in data) || isOptStr(data.sku, 80)) &&
+        (!('material_description' in data) || isOptStr(data.material_description, 160)) &&
+        (!('customer_name' in data) || isOptStr(data.customer_name, 160)) &&
+        (!('province' in data) || isOptStr(data.province, 80)) &&
+        (!('order_type' in data) || isOptStr(data.order_type, 50)) &&
+        isStr(data.exp_date, 0, 20) &&
+        (data.shipped_qty_kg is int || data.shipped_qty_kg is float) &&
+        data.shipped_qty_kg >= 0 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOpnameLog(data) {
+      return data.keys().hasAll(['doc_id', 'lot_no', 'crop_year', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'doc_id', 'partner_id', 'lot_no', 'sku', 'checker_id', 'crop_year',
+          'apr', 'mei', 'jun', 'jul', 'ags', 'sep', 'okt', 'nov', 'des', 'jan', 'feb', 'mar',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.doc_id) &&
+        (!('partner_id' in data) || isOptId(data.partner_id)) &&
+        isValidId(data.lot_no) &&
+        (!('sku' in data) || isOptStr(data.sku, 80)) &&
+        (!('checker_id' in data) || isOptId(data.checker_id)) &&
+        isStr(data.crop_year, 4, 12) &&
+        (!('apr' in data) || isValidMonthCell(data.apr)) &&
+        (!('mei' in data) || isValidMonthCell(data.mei)) &&
+        (!('jun' in data) || isValidMonthCell(data.jun)) &&
+        (!('jul' in data) || isValidMonthCell(data.jul)) &&
+        (!('ags' in data) || isValidMonthCell(data.ags)) &&
+        (!('sep' in data) || isValidMonthCell(data.sep)) &&
+        (!('okt' in data) || isValidMonthCell(data.okt)) &&
+        (!('nov' in data) || isValidMonthCell(data.nov)) &&
+        (!('des' in data) || isValidMonthCell(data.des)) &&
+        (!('jan' in data) || isValidMonthCell(data.jan)) &&
+        (!('feb' in data) || isValidMonthCell(data.feb)) &&
+        (!('mar' in data) || isValidMonthCell(data.mar)) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isPublicOrAuthOwnerUid(ownerUid) {
+      return ownerUid == (isSignedIn() ? request.auth.uid : 'public');
+    }
+
+    // =========================================================================
+    // COLLECTION MATCH BLOCKS (OPEN OPERATIONAL ACCESS; ADMIN-ONLY USERS/ADMINS)
+    // =========================================================================
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(uid) &&
+        isBootstrappedAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt is timestamp &&
+        incoming().updatedAt is timestamp;
+      allow update: if isValidId(uid) &&
+        isBootstrappedAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt is timestamp &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role', 'updatedAt']);
+      allow delete: if isValidId(uid) && isBootstrappedAdmin();
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(uid) &&
+        isAdmin() &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt is timestamp &&
+        incoming().updatedAt is timestamp;
+      allow update: if isValidId(uid) &&
+        isAdmin() &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt is timestamp &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'employeeId', 'divisionGroup', 'roleLevel', 'updatedAt']);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /access_rules/{roleId} {
+      allow get: if isValidId(roleId);
+      allow list: if true;
+      allow create: if isValidId(roleId) &&
+        isValidAccessRule(incoming()) &&
+        incoming().doc_id == roleId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(roleId) &&
+        isValidAccessRule(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['position', 'home', 'partner', 'stock', 'pog', 'overview', 'analyze', 'temp', 'access', 'updatedAt']);
+      allow delete: if isValidId(roleId);
+    }
+
+    match /employees/{empId} {
+      allow get: if isValidId(empId);
+      allow list: if true;
+      allow create: if isValidId(empId) &&
+        isValidEmployee(incoming()) &&
+        incoming().doc_id == empId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(empId) &&
+        isValidEmployee(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'full_name', 'position', 'role_level', 'upline_id',
+          'subordinate_ids', 'access_scope_ids', 'division_group',
+          'province', 'area', 'status', 'picEmail', 'updatedAt'
+        ]);
+      allow delete: if isValidId(empId);
+    }
+
+    match /partners/{partnerId} {
+      allow get: if isValidId(partnerId);
+      allow list: if true;
+      allow create: if isValidId(partnerId) &&
+        isValidPartner(incoming()) &&
+        incoming().doc_id == partnerId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          !('pic_employee_id' in incoming()) ||
+          incoming().pic_employee_id == null ||
+          existsAfter(/databases/$(database)/documents/employees/$(incoming().pic_employee_id))
+        );
+      allow update: if isValidId(partnerId) &&
+        isValidPartner(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'partner_name', 'category', 'pic_employee_id', 'pic_name',
+          'division_group', 'province', 'area', 'village', 'city', 'picEmail', 'updatedAt'
+        ]);
+      allow delete: if isValidId(partnerId);
+    }
+
+    match /hybrids/{hybridId} {
+      allow get: if isValidId(hybridId);
+      allow list: if true;
+      allow create: if isValidId(hybridId) &&
+        isValidHybrid(incoming()) &&
+        incoming().doc_id == hybridId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(hybridId) &&
+        isValidHybrid(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['hybrid_name', 'sku', 'crop_type', 'updatedAt']);
+      allow delete: if isValidId(hybridId);
+    }
+
+    match /lots/{lotNo} {
+      allow get: if isValidId(lotNo);
+      allow list: if true;
+      allow create: if isValidId(lotNo) &&
+        isValidLot(incoming()) &&
+        incoming().doc_id == lotNo &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          !('hybrid_id' in incoming()) ||
+          incoming().hybrid_id == null ||
+          existsAfter(/databases/$(database)/documents/hybrids/$(incoming().hybrid_id))
+        );
+      allow update: if isValidId(lotNo) &&
+        isValidLot(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['hybrid_id', 'sku', 'material_description', 'shipping_date', 'exp_date', 'initial_dr_kg', 'updatedAt']);
+      allow delete: if isValidId(lotNo);
+    }
+
+    match /dr_shipments/{drId} {
+      allow get: if isValidId(drId);
+      allow list: if true;
+      allow create: if isValidId(drId) &&
+        isValidDrShipment(incoming()) &&
+        incoming().doc_id == drId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/lots/$(incoming().lot_no)) &&
+        (
+          !('partner_id' in incoming()) ||
+          incoming().partner_id == null ||
+          existsAfter(/databases/$(database)/documents/partners/$(incoming().partner_id))
+        );
+      allow update: if isValidId(drId) &&
+        isValidDrShipment(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['shipping_date', 'partner_id', 'lot_no', 'sku', 'material_description', 'customer_name', 'province', 'order_type', 'exp_date', 'shipped_qty_kg', 'updatedAt']);
+      allow delete: if isValidId(drId);
+    }
+
+    match /opname_logs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if true;
+      allow create: if isValidId(logId) &&
+        isValidOpnameLog(incoming()) &&
+        incoming().doc_id == logId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/lots/$(incoming().lot_no)) &&
+        (
+          !('partner_id' in incoming()) ||
+          incoming().partner_id == null ||
+          existsAfter(/databases/$(database)/documents/partners/$(incoming().partner_id))
+        ) &&
+        (
+          !('checker_id' in incoming()) ||
+          incoming().checker_id == null ||
+          existsAfter(/databases/$(database)/documents/employees/$(incoming().checker_id))
+        );
+      allow update: if isValidId(logId) &&
+        isValidOpnameLog(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'partner_id', 'lot_no', 'sku', 'checker_id', 'crop_year',
+          'apr', 'mei', 'jun', 'jul', 'ags', 'sep', 'okt', 'nov', 'des', 'jan', 'feb', 'mar',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(logId);
+    }
+
+    match /week_configs/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if true;
+      allow create: if isValidId(configId) &&
+        isValidWeekConfig(incoming()) &&
+        incoming().doc_id == configId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) &&
+        isValidWeekConfig(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['crop_year', 'months', 'updatedAt']);
+      allow delete: if isValidId(configId);
+    }
+
+    match /weekly_commitments/{commitId} {
+      allow get: if isValidId(commitId);
+      allow list: if true;
+      allow create: if isValidId(commitId) &&
+        isValidWeeklyCommitment(incoming()) &&
+        incoming().doc_id == commitId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(commitId) &&
+        isValidWeeklyCommitment(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'area', 'crop_type', 'hybrid_name', 'month_key',
+          'w1', 'w2', 'w3', 'w4', 'actual_w1', 'actual_w2', 'actual_w3', 'actual_w4',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(commitId);
+    }
+
+    match /weekly_partner_reports/{reportId} {
+      allow get: if isValidId(reportId);
+      allow list: if true;
+      allow create: if isValidId(reportId) &&
+        isValidWeeklyPartnerReport(incoming()) &&
+        incoming().doc_id == reportId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/partners/$(incoming().partner_id)) &&
+        existsAfter(/databases/$(database)/documents/hybrids/$(incoming().hybrid_id)) &&
+        (
+          !('employee_id' in incoming()) ||
+          incoming().employee_id == null ||
+          existsAfter(/databases/$(database)/documents/employees/$(incoming().employee_id))
+        );
+      allow update: if isValidId(reportId) &&
+        isValidWeeklyPartnerReport(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'partner_id', 'hybrid_id', 'employee_id', 'crop_year',
+          'apr', 'mei', 'jun', 'jul', 'ags', 'sep', 'okt', 'nov', 'des', 'jan', 'feb', 'mar',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(reportId);
+    }
+  }
+}
