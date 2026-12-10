@@ -133,6 +133,20 @@ interface HomeTabProps {
 }
 
 type HomeInputMode = "weekly" | "closing";
+type InputFocusDimension = "partner" | "hybrid";
+type ColumnFilterKey =
+  | "label"
+  | "opening"
+  | "w1_in"
+  | "w1_pog"
+  | "w2_in"
+  | "w2_pog"
+  | "w3_in"
+  | "w3_pog"
+  | "w4_in"
+  | "w4_pog"
+  | "end_inv"
+  | "aksi";
 
 interface HybridSummaryRow {
   hybridKey: string;
@@ -145,6 +159,21 @@ interface HybridSummaryRow {
   lotRows: any[];
   dirtyLotRows: any[];
   reconciliation: PartnerHybridReconciliationResult;
+}
+
+interface WeeklyMatrixRow {
+  rowKey: string;
+  label: string;
+  sku?: string;
+  partnerId: string;
+  partnerName: string;
+  hybridId: string;
+  hybridName: string;
+  cropType: DivisionStrict;
+  openingKg: number;
+  picEmployeeId?: string | null;
+  weeklyMonth?: WeeklyPartnerReportFsDoc[FiscalMonthKey];
+  reconciliation?: PartnerHybridReconciliationResult;
 }
 
 function fmtKg(val: number): string {
@@ -224,16 +253,24 @@ export default function HomeTab({
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   const [homeInputMode, setHomeInputMode] = useState<HomeInputMode>("weekly");
+  const [inputFocusDimension, setInputFocusDimension] =
+    useState<InputFocusDimension>("partner");
+  const [selectedTopHybridKey, setSelectedTopHybridKey] = useState<string>("");
   const [selectedWeeklyCrop, setSelectedWeeklyCrop] = useState<DivisionStrict>("Field Corn");
   const [weeklyHybridSearch, setWeeklyHybridSearch] = useState<string>("");
-  const [selectedHybridKeys, setSelectedHybridKeys] = useState<string[] | null>(null);
-  const [isHybridFilterOpen, setIsHybridFilterOpen] = useState(false);
+  const [columnFilters, setColumnFilters] = useState<
+    Partial<Record<ColumnFilterKey, string[]>>
+  >({});
+  const [sortConfig, setSortConfig] = useState<{
+    key: ColumnFilterKey;
+    dir: "asc" | "desc";
+  } | null>(null);
+  const [activeFilterCol, setActiveFilterCol] = useState<ColumnFilterKey | null>(null);
   const [hybridFilterQuery, setHybridFilterQuery] = useState("");
   const [hybridFilterPos, setHybridFilterPos] = useState<{ top: number; left: number }>({
     top: 0,
     left: 0,
   });
-  const hybridFilterBtnRef = useRef<HTMLButtonElement | null>(null);
   const hybridFilterMenuRef = useRef<HTMLDivElement | null>(null);
   const [weeklyDrafts, setWeeklyDrafts] = useState<
     Record<string, Partial<Record<WeekKey, { inStr: string; pogStr: string }>>>
@@ -509,12 +546,112 @@ export default function HomeTab({
     );
   }, [selectedPartnerId, selectedKioskObj?.division_group, allowedCrops]);
 
-  // Reset inline weekly drafts whenever partner or month changes
+  // Build top-level Hybrid options scoped by employee's allowedCrops (for "hybrid" focus mode)
+  const selectableTopHybrids = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        hybridKey: string;
+        hybridId: string;
+        hybridName: string;
+        sku: string;
+        cropType: DivisionStrict;
+      }
+    >();
+
+    const registerHybrid = (params: {
+      hybridId?: string;
+      hybridName: string;
+      sku?: string;
+      cropType: DivisionStrict;
+    }) => {
+      const displayName = String(params.hybridName || "").trim().toUpperCase();
+      const hKey = cleanForMatch(displayName);
+      if (!hKey || hKey === "BELUMTERPETAKAN") return;
+      if (!allowedCrops.includes(params.cropType)) return;
+      const existing = map.get(hKey);
+      if (!existing) {
+        map.set(hKey, {
+          hybridKey: hKey,
+          hybridId: params.hybridId || "",
+          hybridName: displayName,
+          sku: params.sku || "",
+          cropType: params.cropType,
+        });
+      } else if (!existing.hybridId && params.hybridId) {
+        existing.hybridId = params.hybridId;
+      }
+    };
+
+    (hybridsCatalog || []).forEach((h) => {
+      if (!h?.hybrid_name) return;
+      registerHybrid({
+        hybridId: toValidDocId(h.doc_id),
+        hybridName: h.hybrid_name,
+        sku: h.sku || "",
+        cropType: toStrictDivision(h.crop_type),
+      });
+    });
+
+    (workingData || []).forEach((row) => {
+      const hName = String(row?.hybrid || "").trim();
+      if (!hName) return;
+      const hKey = cleanForMatch(hName);
+      const cat = hybridCatalogLookup.byCleanName.get(hKey);
+      const crop = toStrictDivision(cat?.crop_type || row?.crops);
+      registerHybrid({
+        hybridId: cat ? toValidDocId(cat.doc_id) : "",
+        hybridName: cat?.hybrid_name || hName,
+        sku: cat?.sku || "",
+        cropType: crop,
+      });
+    });
+
+    (weeklyPartnerReports || []).forEach((docItem) => {
+      const cat =
+        hybridCatalogLookup.byId.get(toValidDocId(docItem.hybrid_id)) ||
+        hybridCatalogLookup.byCleanName.get(cleanForMatch(docItem.hybrid_id));
+      const hName = String(cat?.hybrid_name || docItem.hybrid_id || "").trim();
+      if (!hName) return;
+      const crop = toStrictDivision(cat?.crop_type || "Field Corn");
+      registerHybrid({
+        hybridId: toValidDocId(docItem.hybrid_id),
+        hybridName: hName,
+        sku: cat?.sku || "",
+        cropType: crop,
+      });
+    });
+
+    return Array.from(map.values()).sort((a, b) =>
+      a.hybridName.localeCompare(b.hybridName),
+    );
+  }, [hybridsCatalog, workingData, weeklyPartnerReports, hybridCatalogLookup, allowedCrops]);
+
+  const effectiveTopHybrid = useMemo(() => {
+    if (selectableTopHybrids.length === 0) return null;
+    return (
+      selectableTopHybrids.find((h) => h.hybridKey === selectedTopHybridKey) ||
+      selectableTopHybrids[0]
+    );
+  }, [selectableTopHybrids, selectedTopHybridKey]);
+
+  const filteredTopHybrids = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return selectableTopHybrids;
+    return selectableTopHybrids.filter(
+      (h) =>
+        h.hybridName.toLowerCase().includes(q) ||
+        h.cropType.toLowerCase().includes(q) ||
+        h.sku.toLowerCase().includes(q),
+    );
+  }, [selectableTopHybrids, searchTerm]);
+
+  // Reset inline weekly drafts whenever focus mode, partner, hybrid, or month changes
   useEffect(() => {
     setWeeklyDrafts({});
     setWeeklyFeedback(null);
     setRowSavedFlashKey(null);
-  }, [selectedPartnerId, activeInputMonthKey]);
+  }, [inputFocusDimension, selectedPartnerId, effectiveTopHybrid?.hybridKey, activeInputMonthKey]);
 
   // Scroll highlighted hybrid card into view after jumping from Closing tab
   useEffect(() => {
@@ -640,6 +777,127 @@ export default function HomeTab({
 
   const cropHybridsList = hybridsByCrop[effectiveWeeklyCrop] || [];
 
+  const partnerModeMatrixRows = useMemo<WeeklyMatrixRow[]>(
+    () =>
+      cropHybridsList.map((it) => ({
+        rowKey: it.hybridKey,
+        label: it.hybridName,
+        sku: it.sku,
+        partnerId: selectedPartnerId,
+        partnerName: selectedKiosk,
+        hybridId: it.hybridId,
+        hybridName: it.hybridName,
+        cropType: it.cropType,
+        openingKg: it.openingKg,
+        picEmployeeId: selectedKioskObj?.pic_employee_id || null,
+        weeklyMonth: it.summary?.weeklyMonth,
+        reconciliation: it.summary?.reconciliation,
+      })),
+    [cropHybridsList, selectedPartnerId, selectedKiosk, selectedKioskObj?.pic_employee_id],
+  );
+
+  // In "hybrid" focus mode, list all Channel Partners (myKiosks) as rows for the selected Hybrid
+  const hybridModePartnerRows = useMemo<WeeklyMatrixRow[]>(() => {
+    if (inputFocusDimension !== "hybrid" || !effectiveTopHybrid) return [];
+    const targetHKey = effectiveTopHybrid.hybridKey;
+    const targetHId = toValidDocId(effectiveTopHybrid.hybridId);
+
+    const lotsByPartnerId = new Map<string, any[]>();
+    const lotsByCleanKiosk = new Map<string, any[]>();
+    (workingData || []).forEach((row) => {
+      if (cleanForMatch(row?.hybrid) !== targetHKey) return;
+      if (row?.partner_id) {
+        const pid = toValidDocId(row.partner_id);
+        const arr = lotsByPartnerId.get(pid) || [];
+        arr.push(row);
+        lotsByPartnerId.set(pid, arr);
+      } else if (row?.kiosk) {
+        const kKey = cleanForMatch(row.kiosk);
+        const arr = lotsByCleanKiosk.get(kKey) || [];
+        arr.push(row);
+        lotsByCleanKiosk.set(kKey, arr);
+      }
+    });
+
+    const weeklyDocByPartnerId = new Map<string, WeeklyPartnerReportFsDoc>();
+    (weeklyPartnerReports || []).forEach((docItem) => {
+      const docHId = toValidDocId(docItem.hybrid_id);
+      const cat = hybridCatalogLookup.byId.get(docHId);
+      const docHKey = cleanForMatch(cat?.hybrid_name || docItem.hybrid_id);
+      const isMatch = (targetHId && docHId === targetHId) || docHKey === targetHKey;
+      if (!isMatch) return;
+      const pid = toValidDocId(docItem.partner_id);
+      if (pid) {
+        weeklyDocByPartnerId.set(pid, docItem);
+      }
+    });
+
+    const seenKeys = new Set<string>();
+    const rows: WeeklyMatrixRow[] = [];
+    const sortedKiosks = [...(myKiosks || [])].sort((a, b) =>
+      String(a?.name || "").localeCompare(String(b?.name || "")),
+    );
+
+    sortedKiosks.forEach((k) => {
+      const pName = String(k?.name || "").trim();
+      if (!pName) return;
+      const pid = k?.doc_id || k?.id || "";
+      const cleanPid = pid ? toValidDocId(pid) : "";
+      const cleanPName = cleanForMatch(pName);
+      const rowKey = cleanPid || cleanPName;
+      if (!rowKey || seenKeys.has(rowKey)) return;
+      seenKeys.add(rowKey);
+
+      const partnerLotRows = [
+        ...(cleanPid ? lotsByPartnerId.get(cleanPid) || [] : []),
+        ...(cleanPName ? lotsByCleanKiosk.get(cleanPName) || [] : []),
+      ];
+      const weeklyDoc = cleanPid ? weeklyDocByPartnerId.get(cleanPid) : undefined;
+      const weeklyMonth = weeklyDoc?.[activeInputMonthKey] || undefined;
+      const computedOpening = computePartnerHybridOpeningStock({
+        monthKey: activeInputMonthKey,
+        partnerLotRows,
+        weeklyDoc,
+      });
+      const openingKg =
+        computedOpening > 0
+          ? computedOpening
+          : safeParseFloat(weeklyMonth?.opening_stock);
+      const reconciliation = computePartnerHybridReconciliation({
+        weeklyMonth,
+        lotRowsForPartnerHybrid: partnerLotRows,
+        monthKey: activeInputMonthKey,
+      });
+
+      rows.push({
+        rowKey,
+        label: pName,
+        partnerId: pid,
+        partnerName: pName,
+        hybridId: effectiveTopHybrid.hybridId,
+        hybridName: effectiveTopHybrid.hybridName,
+        cropType: effectiveTopHybrid.cropType,
+        openingKg,
+        picEmployeeId: k?.pic_employee_id || null,
+        weeklyMonth,
+        reconciliation,
+      });
+    });
+
+    return rows;
+  }, [
+    inputFocusDimension,
+    effectiveTopHybrid,
+    workingData,
+    weeklyPartnerReports,
+    hybridCatalogLookup,
+    myKiosks,
+    activeInputMonthKey,
+  ]);
+
+  const activeTableRows =
+    inputFocusDimension === "partner" ? partnerModeMatrixRows : hybridModePartnerRows;
+
   const filteredMaterialsList = useMemo(() => {
     if (allowedCrops.length >= CROP_OPTIONS.length || (hybridsCatalog || []).length === 0) {
       return materialsList;
@@ -651,107 +909,10 @@ export default function HomeTab({
     });
   }, [materialsList, hybridsCatalog, hybridCatalogLookup, allowedCrops]);
 
-  const allCropHybridKeys = useMemo(
-    () => cropHybridsList.map((it) => it.hybridKey),
-    [cropHybridsList],
-  );
-
-  const effectiveSelectedSet = useMemo(() => {
-    if (selectedHybridKeys === null) {
-      return new Set(allCropHybridKeys);
-    }
-    const allowed = new Set(allCropHybridKeys);
-    return new Set(selectedHybridKeys.filter((k) => allowed.has(k)));
-  }, [selectedHybridKeys, allCropHybridKeys]);
-
-  const isAllHybridsSelected =
-    selectedHybridKeys === null ||
-    (allCropHybridKeys.length > 0 && effectiveSelectedSet.size === allCropHybridKeys.length);
-
-  const handleSelectAllHybrids = () => setSelectedHybridKeys(null);
-  const handleUnselectAllHybrids = () => setSelectedHybridKeys([]);
-  const handleToggleHybridSelection = (hybridKey: string) => {
-    const next = new Set(effectiveSelectedSet);
-    if (next.has(hybridKey)) {
-      next.delete(hybridKey);
-    } else {
-      next.add(hybridKey);
-    }
-    if (next.size >= allCropHybridKeys.length) {
-      setSelectedHybridKeys(null);
-    } else {
-      setSelectedHybridKeys(Array.from(next));
-    }
-  };
-
-  const openOrToggleHybridFilter = () => {
-    if (isHybridFilterOpen) {
-      setIsHybridFilterOpen(false);
-      return;
-    }
-    const rect = hybridFilterBtnRef.current?.getBoundingClientRect();
-    if (rect) {
-      const menuWidth = 248;
-      const clampedLeft = Math.max(
-        8,
-        Math.min(rect.left, window.innerWidth - menuWidth - 8),
-      );
-      const clampedTop = Math.max(
-        8,
-        Math.min(rect.bottom + 6, window.innerHeight - 330),
-      );
-      setHybridFilterPos({ top: clampedTop, left: clampedLeft });
-    }
-    setHybridFilterQuery("");
-    setIsHybridFilterOpen(true);
-  };
-
-  useEffect(() => {
-    setSelectedHybridKeys(null);
-    setIsHybridFilterOpen(false);
-    setHybridFilterQuery("");
-  }, [effectiveWeeklyCrop, selectedPartnerId]);
-
-  useEffect(() => {
-    if (!isHybridFilterOpen) return;
-    const handleOutside = (e: MouseEvent | TouchEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (hybridFilterBtnRef.current?.contains(target)) return;
-      if (hybridFilterMenuRef.current?.contains(target)) return;
-      setIsHybridFilterOpen(false);
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsHybridFilterOpen(false);
-    };
-    document.addEventListener("mousedown", handleOutside);
-    document.addEventListener("touchstart", handleOutside);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleOutside);
-      document.removeEventListener("touchstart", handleOutside);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [isHybridFilterOpen]);
-
-  const filteredCropHybridsList = useMemo(() => {
-    const sq = weeklyHybridSearch.trim().toLowerCase();
-    return cropHybridsList.filter((it) => {
-      if (!effectiveSelectedSet.has(it.hybridKey)) {
-        return false;
-      }
-      if (!sq) return true;
-      return (
-        it.hybridName.toLowerCase().includes(sq) ||
-        it.sku.toLowerCase().includes(sq)
-      );
-    });
-  }, [cropHybridsList, weeklyHybridSearch, effectiveSelectedSet]);
-
-  const getDirtyWeeksForItem = (item: (typeof cropHybridsList)[number]): WeekKey[] => {
-    const rowDrafts = weeklyDrafts[item.hybridKey];
+  const getDirtyWeeksForItem = (item: WeeklyMatrixRow): WeekKey[] => {
+    const rowDrafts = weeklyDrafts[item.rowKey];
     if (!rowDrafts) return [];
-    const wm = item.summary?.weeklyMonth;
+    const wm = item.weeklyMonth;
     const dirtyWeeks: WeekKey[] = [];
     WEEK_KEYS.forEach((wk) => {
       const d = rowDrafts[wk];
@@ -766,25 +927,375 @@ export default function HomeTab({
     return dirtyWeeks;
   };
 
-  const isCropHybridDirty = (item: (typeof cropHybridsList)[number]) =>
-    getDirtyWeeksForItem(item).length > 0;
+  type ComputedMatrixRow = {
+    item: WeeklyMatrixRow;
+    dirtyWeeks: WeekKey[];
+    dirty: boolean;
+    totalMonthInKg: number;
+    totalMonthPogKg: number;
+    totalMonthStockKg: number;
+    weekCells: Array<{
+      wk: WeekKey;
+      savedCell: NonNullable<WeeklyMatrixRow["weeklyMonth"]>[WeekKey] | undefined;
+      inStr: string;
+      pogStr: string;
+      inNum: number;
+      pogNum: number;
+      isInDirty: boolean;
+      isPogDirty: boolean;
+    }>;
+    numericValues: Record<Exclude<ColumnFilterKey, "label" | "aksi">, number>;
+    numericTokens: Record<Exclude<ColumnFilterKey, "label" | "aksi">, string>;
+    statusTokens: string[];
+  };
+
+  const toNumToken = (val: number): string => String(Number(val.toFixed(4)));
+
+  const computedActiveRows = useMemo<ComputedMatrixRow[]>(() => {
+    return activeTableRows.map((item) => {
+      const rowDrafts = weeklyDrafts[item.rowKey] || {};
+      const wm = item.weeklyMonth;
+      const dirtyWeeks: WeekKey[] = [];
+      let totalMonthInKg = 0;
+      let totalMonthPogKg = 0;
+      let runningMonthStock = item.openingKg;
+
+      const weekCells = WEEK_KEYS.map((wk) => {
+        const savedCell = wm?.[wk];
+        const draft = rowDrafts[wk];
+        const savedInStr = savedCell ? String(savedCell.in ?? 0) : "";
+        const savedPogStr = savedCell ? String(savedCell.pog ?? 0) : "";
+        const inStr = draft !== undefined ? draft.inStr : savedInStr;
+        const pogStr = draft !== undefined ? draft.pogStr : savedPogStr;
+        const isInDirty = draft !== undefined && draft.inStr !== savedInStr;
+        const isPogDirty = draft !== undefined && draft.pogStr !== savedPogStr;
+        if (isInDirty || isPogDirty) {
+          dirtyWeeks.push(wk);
+        }
+        const inNum = inStr === "" ? 0 : Math.max(0, Number(inStr) || 0);
+        const pogNum = pogStr === "" ? 0 : Math.max(0, Number(pogStr) || 0);
+        totalMonthInKg = Number((totalMonthInKg + inNum).toFixed(4));
+        totalMonthPogKg = Number((totalMonthPogKg + pogNum).toFixed(4));
+        runningMonthStock = Math.max(
+          0,
+          Number((runningMonthStock + inNum - pogNum).toFixed(4)),
+        );
+        return {
+          wk,
+          savedCell,
+          inStr,
+          pogStr,
+          inNum,
+          pogNum,
+          isInDirty,
+          isPogDirty,
+        };
+      });
+
+      const dirty = dirtyWeeks.length > 0;
+      const totalMonthStockKg = runningMonthStock;
+
+      const numericValues: Record<Exclude<ColumnFilterKey, "label" | "aksi">, number> = {
+        opening: item.openingKg,
+        w1_in: weekCells[0].inNum,
+        w1_pog: weekCells[0].pogNum,
+        w2_in: weekCells[1].inNum,
+        w2_pog: weekCells[1].pogNum,
+        w3_in: weekCells[2].inNum,
+        w3_pog: weekCells[2].pogNum,
+        w4_in: weekCells[3].inNum,
+        w4_pog: weekCells[3].pogNum,
+        end_inv: totalMonthStockKg,
+      };
+
+      const numericTokens: Record<Exclude<ColumnFilterKey, "label" | "aksi">, string> = {
+        opening: toNumToken(numericValues.opening),
+        w1_in: toNumToken(numericValues.w1_in),
+        w1_pog: toNumToken(numericValues.w1_pog),
+        w2_in: toNumToken(numericValues.w2_in),
+        w2_pog: toNumToken(numericValues.w2_pog),
+        w3_in: toNumToken(numericValues.w3_in),
+        w3_pog: toNumToken(numericValues.w3_pog),
+        w4_in: toNumToken(numericValues.w4_in),
+        w4_pog: toNumToken(numericValues.w4_pog),
+        end_inv: toNumToken(numericValues.end_inv),
+      };
+
+      const statusTokens: string[] = [];
+      if (dirty) statusTokens.push("Belum Disimpan (Draft)");
+      statusTokens.push(wm ? "Sudah Diisi" : "Belum Diisi");
+      if (item.reconciliation?.status === "reconciled") statusTokens.push("Cocok");
+      else if (item.reconciliation?.status === "mismatch") statusTokens.push("Selisih");
+      else if (item.reconciliation?.status === "open") statusTokens.push("Open");
+
+      return {
+        item,
+        dirtyWeeks,
+        dirty,
+        totalMonthInKg,
+        totalMonthPogKg,
+        totalMonthStockKg,
+        weekCells,
+        numericValues,
+        numericTokens,
+        statusTokens,
+      };
+    });
+  }, [activeTableRows, weeklyDrafts]);
+
+  const getColumnOptions = (col: ColumnFilterKey): Array<{
+    token: string;
+    label: string;
+    count: number;
+    numValue?: number;
+  }> => {
+    if (col === "label") {
+      return computedActiveRows.map((r) => ({
+        token: r.item.rowKey,
+        label: r.item.label,
+        count: 1,
+      }));
+    }
+    if (col === "aksi") {
+      const order = [
+        "Belum Diisi",
+        "Sudah Diisi",
+        "Belum Disimpan (Draft)",
+        "Cocok",
+        "Selisih",
+        "Open",
+      ];
+      const counts = new Map<string, number>();
+      computedActiveRows.forEach((r) => {
+        r.statusTokens.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1));
+      });
+      return order
+        .filter((t) => (counts.get(t) || 0) > 0)
+        .map((t) => ({ token: t, label: t, count: counts.get(t) || 0 }));
+    }
+    const map = new Map<string, { token: string; label: string; count: number; numValue: number }>();
+    computedActiveRows.forEach((r) => {
+      const numVal = r.numericValues[col];
+      const tok = r.numericTokens[col];
+      const ex = map.get(tok);
+      if (ex) {
+        ex.count += 1;
+      } else {
+        map.set(tok, {
+          token: tok,
+          label: `${fmtKg(numVal)} Kg`,
+          count: 1,
+          numValue: numVal,
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.numValue - b.numValue);
+  };
+
+  const activeFilterOptions = useMemo(() => {
+    if (!activeFilterCol) return [];
+    return getColumnOptions(activeFilterCol);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFilterCol, computedActiveRows]);
+
+  const getSelectedSetForColumn = (col: ColumnFilterKey) => {
+    const opts = col === activeFilterCol ? activeFilterOptions : getColumnOptions(col);
+    const allTokens = opts.map((o) => o.token);
+    const stored = columnFilters[col];
+    if (stored === undefined) {
+      return {
+        selectedSet: new Set(allTokens),
+        allTokens,
+        isAllSelected: true,
+      };
+    }
+    const allowed = new Set(allTokens);
+    const filtered = stored.filter((t) => allowed.has(t));
+    const isAll = allTokens.length > 0 && filtered.length === allTokens.length;
+    return {
+      selectedSet: new Set(filtered),
+      allTokens,
+      isAllSelected: isAll,
+    };
+  };
+
+  const handleSelectAllForColumn = (col: ColumnFilterKey) => {
+    setColumnFilters((prev) => {
+      if (!(col in prev)) return prev;
+      const next = { ...prev };
+      delete next[col];
+      return next;
+    });
+  };
+
+  const handleUnselectAllForColumn = (col: ColumnFilterKey) => {
+    setColumnFilters((prev) => ({
+      ...prev,
+      [col]: [],
+    }));
+  };
+
+  const handleToggleColumnToken = (col: ColumnFilterKey, token: string) => {
+    const { selectedSet, allTokens } = getSelectedSetForColumn(col);
+    const next = new Set(selectedSet);
+    if (next.has(token)) {
+      next.delete(token);
+    } else {
+      next.add(token);
+    }
+    if (next.size >= allTokens.length) {
+      handleSelectAllForColumn(col);
+    } else {
+      setColumnFilters((prev) => ({
+        ...prev,
+        [col]: Array.from(next),
+      }));
+    }
+  };
+
+  const handlePresetNumericColumn = (
+    col: Exclude<ColumnFilterKey, "label" | "aksi">,
+    mode: "gt_zero" | "eq_zero",
+  ) => {
+    const opts = getColumnOptions(col);
+    const matching = opts
+      .filter((o) =>
+        mode === "gt_zero" ? (o.numValue || 0) > 0 : (o.numValue || 0) === 0,
+      )
+      .map((o) => o.token);
+    if (matching.length >= opts.length && opts.length > 0) {
+      handleSelectAllForColumn(col);
+    } else {
+      setColumnFilters((prev) => ({
+        ...prev,
+        [col]: matching,
+      }));
+    }
+  };
+
+  const openOrToggleColumnFilter = (
+    col: ColumnFilterKey,
+    triggerEl: HTMLElement | null,
+  ) => {
+    if (activeFilterCol === col) {
+      setActiveFilterCol(null);
+      return;
+    }
+    const rect = triggerEl?.getBoundingClientRect();
+    if (rect) {
+      const menuWidth = 256;
+      const clampedLeft = Math.max(
+        8,
+        Math.min(rect.left, window.innerWidth - menuWidth - 8),
+      );
+      const clampedTop = Math.max(
+        8,
+        Math.min(rect.bottom + 6, window.innerHeight - 380),
+      );
+      setHybridFilterPos({ top: clampedTop, left: clampedLeft });
+    }
+    setHybridFilterQuery("");
+    setActiveFilterCol(col);
+  };
+
+  const handleResetAllColumnFilters = () => {
+    setColumnFilters({});
+    setSortConfig(null);
+    setActiveFilterCol(null);
+    setHybridFilterQuery("");
+  };
+
+  useEffect(() => {
+    setColumnFilters({});
+    setSortConfig(null);
+    setActiveFilterCol(null);
+    setHybridFilterQuery("");
+  }, [
+    inputFocusDimension,
+    effectiveWeeklyCrop,
+    selectedPartnerId,
+    effectiveTopHybrid?.hybridKey,
+  ]);
+
+  useEffect(() => {
+    if (!activeFilterCol) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest("[data-col-filter-trigger]")) return;
+      if (hybridFilterMenuRef.current?.contains(target)) return;
+      setActiveFilterCol(null);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActiveFilterCol(null);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [activeFilterCol]);
+
+  const activeColumnFilterCount =
+    Object.keys(columnFilters).length + (sortConfig ? 1 : 0);
+
+  const filteredComputedRows = useMemo(() => {
+    const sq = weeklyHybridSearch.trim().toLowerCase();
+    const filterEntries = Object.entries(columnFilters) as Array<
+      [ColumnFilterKey, string[]]
+    >;
+    const allowedSets = filterEntries.map(([col, vals]) => ({
+      col,
+      set: new Set(vals || []),
+    }));
+
+    const list = computedActiveRows.filter((row) => {
+      if (sq) {
+        const matchSearch =
+          row.item.label.toLowerCase().includes(sq) ||
+          (row.item.sku || "").toLowerCase().includes(sq);
+        if (!matchSearch) return false;
+      }
+      for (const { col, set } of allowedSets) {
+        if (col === "label") {
+          if (!set.has(row.item.rowKey)) return false;
+        } else if (col === "aksi") {
+          if (!row.statusTokens.some((tok) => set.has(tok))) return false;
+        } else {
+          if (!set.has(row.numericTokens[col])) return false;
+        }
+      }
+      return true;
+    });
+
+    if (sortConfig) {
+      const { key, dir } = sortConfig;
+      const mult = dir === "asc" ? 1 : -1;
+      return [...list].sort((a, b) => {
+        if (key === "label") {
+          return a.item.label.localeCompare(b.item.label) * mult;
+        }
+        if (key === "aksi") {
+          const sa = a.statusTokens[0] || "";
+          const sb = b.statusTokens[0] || "";
+          return sa.localeCompare(sb) * mult;
+        }
+        return (a.numericValues[key] - b.numericValues[key]) * mult;
+      });
+    }
+
+    return list;
+  }, [computedActiveRows, weeklyHybridSearch, columnFilters, sortConfig]);
 
   const dirtyCropItems = useMemo(
     () =>
-      cropHybridsList.filter((item) => {
-        const rowDrafts = weeklyDrafts[item.hybridKey];
-        if (!rowDrafts) return false;
-        const wm = item.summary?.weeklyMonth;
-        return WEEK_KEYS.some((wk) => {
-          const d = rowDrafts[wk];
-          if (!d) return false;
-          const cell = wm?.[wk];
-          const savedIn = cell ? String(cell.in ?? 0) : "";
-          const savedPog = cell ? String(cell.pog ?? 0) : "";
-          return d.inStr !== savedIn || d.pogStr !== savedPog;
-        });
-      }),
-    [cropHybridsList, weeklyDrafts],
+      computedActiveRows
+        .filter((r) => r.dirty)
+        .map((r) => r.item),
+    [computedActiveRows],
   );
 
   const mismatchCount = useMemo(
@@ -802,21 +1313,21 @@ export default function HomeTab({
   );
 
   const handleUpdateWeeklyDraft = (
-    hybridKey: string,
+    rowKey: string,
     weekKey: WeekKey,
     savedCell: NonNullable<HybridSummaryRow["weeklyMonth"]>[WeekKey] | undefined,
     field: "inStr" | "pogStr",
     value: string,
   ) => {
     setWeeklyDrafts((prev) => {
-      const rowDrafts = prev[hybridKey] || {};
+      const rowDrafts = prev[rowKey] || {};
       const existing = rowDrafts[weekKey] || {
         inStr: savedCell ? String(savedCell.in ?? 0) : "",
         pogStr: savedCell ? String(savedCell.pog ?? 0) : "",
       };
       return {
         ...prev,
-        [hybridKey]: {
+        [rowKey]: {
           ...rowDrafts,
           [weekKey]: {
             ...existing,
@@ -827,12 +1338,12 @@ export default function HomeTab({
     });
   };
 
-  const handleSaveSingleHybridWeekly = async (item: (typeof cropHybridsList)[number]) => {
+  const handleSaveSingleHybridWeekly = async (item: WeeklyMatrixRow) => {
     if (!onSaveWeeklyPartnerReport) return;
-    if (!selectedPartnerId) {
+    if (!item.partnerId) {
       setWeeklyFeedback({
         type: "error",
-        text: `Mitra "${selectedKiosk}" belum memiliki Partner ID Firestore. Pastikan mitra terdaftar di menu Partner.`,
+        text: `Mitra "${item.partnerName}" belum memiliki Partner ID Firestore. Pastikan mitra terdaftar di menu Partner.`,
       });
       return;
     }
@@ -841,8 +1352,8 @@ export default function HomeTab({
     const weeksToSave: WeekKey[] =
       dirtyWeeks.length > 0 ? dirtyWeeks : [activeInputWeekKey];
 
-    const rowDrafts = weeklyDrafts[item.hybridKey] || {};
-    const wm = item.summary?.weeklyMonth;
+    const rowDrafts = weeklyDrafts[item.rowKey] || {};
+    const wm = item.weeklyMonth;
 
     const payloads: Array<{ weekKey: WeekKey; inKg: number; pogKg: number }> = [];
     for (const wk of weeksToSave) {
@@ -855,25 +1366,25 @@ export default function HomeTab({
       if (!Number.isFinite(inKg) || inKg < 0 || !Number.isFinite(pogKg) || pogKg < 0) {
         setWeeklyFeedback({
           type: "error",
-          text: `Nilai In dan POG untuk ${item.hybridName} (${wk.toUpperCase()}) tidak boleh negatif.`,
+          text: `Nilai In dan POG untuk ${item.label} (${wk.toUpperCase()}) tidak boleh negatif.`,
         });
         return;
       }
       payloads.push({ weekKey: wk, inKg, pogKg });
     }
 
-    setSavingHybridKey(item.hybridKey);
+    setSavingHybridKey(item.rowKey);
     setWeeklyFeedback(null);
     try {
       const visitDate = selectedVisitDate || getTodayIsoLocal();
       for (const p of payloads) {
         await onSaveWeeklyPartnerReport({
-          partnerId: selectedPartnerId,
-          partnerName: selectedKiosk,
+          partnerId: item.partnerId,
+          partnerName: item.partnerName,
           hybridId: item.hybridId || null,
           hybridName: item.hybridName,
           cropType: item.cropType,
-          employeeId: checkerEmployeeId || selectedKioskObj?.pic_employee_id || null,
+          employeeId: checkerEmployeeId || item.picEmployeeId || null,
           checkerName,
           monthKey: activeInputMonthKey,
           weekKey: p.weekKey,
@@ -886,16 +1397,18 @@ export default function HomeTab({
       }
       setWeeklyDrafts((prev) => {
         const next = { ...prev };
-        delete next[item.hybridKey];
+        delete next[item.rowKey];
         return next;
       });
-      setRowSavedFlashKey(item.hybridKey);
+      setRowSavedFlashKey(item.rowKey);
       const savedSummary = payloads
         .map((p) => `${p.weekKey.toUpperCase()} (In: ${fmtKg(p.inKg)}, POG: ${fmtKg(p.pogKg)})`)
         .join(", ");
       setWeeklyFeedback({
         type: "success",
-        text: `${item.hybridName} (${activeInputMonthKey.toUpperCase()}) tersimpan — ${savedSummary}.`,
+        text: `${item.label} — ${
+          inputFocusDimension === "partner" ? item.partnerName : item.hybridName
+        } (${activeInputMonthKey.toUpperCase()}) tersimpan — ${savedSummary}.`,
       });
     } catch (err: any) {
       setWeeklyFeedback({
@@ -903,7 +1416,7 @@ export default function HomeTab({
         text:
           err?.diagnosticMessage ||
           err?.message ||
-          `Gagal menyimpan laporan mingguan ${item.hybridName}.`,
+          `Gagal menyimpan laporan mingguan ${item.label}.`,
       });
     } finally {
       setSavingHybridKey(null);
@@ -912,25 +1425,25 @@ export default function HomeTab({
 
   const handleSaveAllDirtyWeekly = async () => {
     if (!onSaveWeeklyPartnerReport || dirtyCropItems.length === 0) return;
-    if (!selectedPartnerId) {
-      setWeeklyFeedback({
-        type: "error",
-        text: `Mitra "${selectedKiosk}" belum memiliki Partner ID Firestore.`,
-      });
-      return;
-    }
 
     const tasks: Array<{
-      item: (typeof cropHybridsList)[number];
+      item: WeeklyMatrixRow;
       weekKey: WeekKey;
       inKg: number;
       pogKg: number;
     }> = [];
 
     for (const item of dirtyCropItems) {
+      if (!item.partnerId) {
+        setWeeklyFeedback({
+          type: "error",
+          text: `Mitra "${item.partnerName}" belum memiliki Partner ID Firestore.`,
+        });
+        return;
+      }
       const dirtyWeeks = getDirtyWeeksForItem(item);
-      const rowDrafts = weeklyDrafts[item.hybridKey] || {};
-      const wm = item.summary?.weeklyMonth;
+      const rowDrafts = weeklyDrafts[item.rowKey] || {};
+      const wm = item.weeklyMonth;
       for (const wk of dirtyWeeks) {
         const draft = rowDrafts[wk];
         const cell = wm?.[wk];
@@ -941,7 +1454,7 @@ export default function HomeTab({
         if (!Number.isFinite(inKg) || inKg < 0 || !Number.isFinite(pogKg) || pogKg < 0) {
           setWeeklyFeedback({
             type: "error",
-            text: `Nilai In dan POG untuk ${item.hybridName} (${wk.toUpperCase()}) tidak boleh negatif.`,
+            text: `Nilai In dan POG untuk ${item.label} (${wk.toUpperCase()}) tidak boleh negatif.`,
           });
           return;
         }
@@ -954,15 +1467,15 @@ export default function HomeTab({
     let savedCells = 0;
     try {
       const visitDate = selectedVisitDate || getTodayIsoLocal();
-      const savedHybridKeys = new Set<string>();
+      const savedRowKeys = new Set<string>();
       for (const t of tasks) {
         await onSaveWeeklyPartnerReport({
-          partnerId: selectedPartnerId,
-          partnerName: selectedKiosk,
+          partnerId: t.item.partnerId,
+          partnerName: t.item.partnerName,
           hybridId: t.item.hybridId || null,
           hybridName: t.item.hybridName,
           cropType: t.item.cropType,
-          employeeId: checkerEmployeeId || selectedKioskObj?.pic_employee_id || null,
+          employeeId: checkerEmployeeId || t.item.picEmployeeId || null,
           checkerName,
           monthKey: activeInputMonthKey,
           weekKey: t.weekKey,
@@ -972,17 +1485,19 @@ export default function HomeTab({
           openingStock: t.item.openingKg,
           cropYear,
         });
-        savedHybridKeys.add(t.item.hybridKey);
+        savedRowKeys.add(t.item.rowKey);
         savedCells += 1;
       }
       setWeeklyDrafts((prev) => {
         const next = { ...prev };
-        savedHybridKeys.forEach((k) => delete next[k]);
+        savedRowKeys.forEach((k) => delete next[k]);
         return next;
       });
       setWeeklyFeedback({
         type: "success",
-        text: `${savedHybridKeys.size} hybrid (${savedCells} input minggu) pada ${activeInputMonthKey.toUpperCase()} berhasil disimpan.`,
+        text: `${savedRowKeys.size} ${
+          inputFocusDimension === "partner" ? "hybrid" : "channel partner"
+        } (${savedCells} input minggu) pada ${activeInputMonthKey.toUpperCase()} berhasil disimpan.`,
       });
     } catch (err: any) {
       setWeeklyFeedback({
@@ -1075,9 +1590,11 @@ export default function HomeTab({
     const targetCrop = allowedCrops.includes(targetCropRaw)
       ? targetCropRaw
       : allowedCrops[0];
+    setInputFocusDimension("partner");
     setSelectedWeeklyCrop(targetCrop);
     setWeeklyHybridSearch("");
-    setSelectedHybridKeys(null);
+    setColumnFilters({});
+    setSortConfig(null);
     setHighlightedHybridKey(cleanTarget);
     onSelectWeekKey?.(weekKey);
     setHomeInputMode("weekly");
@@ -1150,18 +1667,69 @@ export default function HomeTab({
         </div>
       ) : (
         <>
-          <div className="mb-4 ml-1">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 ml-1">
             <h1 className="text-lg font-semibold text-[#181a2c] tracking-tight">
-              Channel <span className="text-primary font-bold">Partner</span>
+              {inputFocusDimension === "partner" ? (
+                <>
+                  Channel <span className="text-primary font-bold">Partner</span>
+                </>
+              ) : (
+                <>
+                  Master <span className="text-primary font-bold">Hybrid</span>
+                </>
+              )}
             </h1>
+            <div
+              role="group"
+              aria-label="Mode tampilan input"
+              className="inline-flex items-center p-1 bg-white border border-[#e6e7f7] rounded-xl shadow-sm gap-1"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setInputFocusDimension("partner");
+                  setIsDropdownOpen(false);
+                  setSearchTerm("");
+                }}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  inputFocusDimension === "partner"
+                    ? "bg-primary text-white shadow-sm"
+                    : "text-[#635b6e] hover:bg-[#f4f2ff]"
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">storefront</span>
+                <span>Channel Partner</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInputFocusDimension("hybrid");
+                  setHomeInputMode("weekly");
+                  setIsDropdownOpen(false);
+                  setSearchTerm("");
+                }}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  inputFocusDimension === "hybrid"
+                    ? "bg-primary text-white shadow-sm"
+                    : "text-[#635b6e] hover:bg-[#f4f2ff]"
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">eco</span>
+                <span>Hybrids</span>
+              </button>
+            </div>
           </div>
           <div className="relative mb-5" ref={dropdownRef}>
             <button
               onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-              className="flex items-center justify-between w-full px-6 py-4 bg-gradient-to-r from-primary to-cyan-400 text-white rounded-full shadow-[0_12px_32px_rgba(21,75,226,0.25)] hover:shadow-[0_16px_40px_rgba(21,75,226,0.35)] hover:scale-[1.01] active:scale-[0.99] transition-all relative z-30"
+              className="flex items-center justify-between w-full px-6 py-4 bg-gradient-to-r from-primary to-cyan-400 text-white rounded-full shadow-[0_12px_32px_rgba(21,75,226,0.25)] hover:shadow-[0_16px_40px_rgba(21,75,226,0.35)] hover:scale-[1.01] active:scale-[0.99] transition-all relative z-30 cursor-pointer"
             >
               <span className="font-semibold text-sm truncate">
-                {selectedKiosk}
+                {inputFocusDimension === "partner"
+                  ? selectedKiosk
+                  : effectiveTopHybrid
+                    ? `${effectiveTopHybrid.hybridName} · ${effectiveTopHybrid.cropType}`
+                    : "Belum ada Hybrid"}
               </span>
               <span className="material-symbols-outlined text-white/80">
                 unfold_more
@@ -1171,29 +1739,60 @@ export default function HomeTab({
               <div className="absolute left-0 right-0 mt-2 bg-white/95 backdrop-blur-md shadow-[0_12px_32px_rgba(21,75,226,0.15)] z-[100] rounded-[24px] p-4 animate-in fade-in slide-in-from-top-4">
                 <input
                   type="text"
-                  placeholder="Search channel..."
+                  placeholder={
+                    inputFocusDimension === "partner"
+                      ? "Search channel..."
+                      : "Search hybrid..."
+                  }
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="w-full h-11 bg-white shadow-[0_4px_16px_rgba(21,75,226,0.06)] rounded-full px-5 text-xs font-semibold outline-none focus:ring-1 focus:ring-primary/20 mb-3"
                 />
                 <div className="max-h-[200px] overflow-y-auto custom-scrollbar space-y-1">
-                  {filteredKiosks.map((k, i) => (
-                    <button
-                      key={i}
-                      onClick={() => {
-                        setSelectedKiosk(k.name);
-                        setIsDropdownOpen(false);
-                        setSearchTerm("");
-                      }}
-                      className={`w-full text-left px-5 py-2.5 rounded-full font-semibold text-[11px] uppercase transition-all ${
-                        selectedKiosk === k.name
-                          ? "bg-[#edecff] text-primary"
-                          : "text-[#635b6e] hover:bg-[#fbf8ff]"
-                      }`}
-                    >
-                      {k.name}
-                    </button>
-                  ))}
+                  {inputFocusDimension === "partner" ? (
+                    filteredKiosks.map((k, i) => (
+                      <button
+                        key={i}
+                        onClick={() => {
+                          setSelectedKiosk(k.name);
+                          setIsDropdownOpen(false);
+                          setSearchTerm("");
+                        }}
+                        className={`w-full text-left px-5 py-2.5 rounded-full font-semibold text-[11px] uppercase transition-all cursor-pointer ${
+                          selectedKiosk === k.name
+                            ? "bg-[#edecff] text-primary"
+                            : "text-[#635b6e] hover:bg-[#fbf8ff]"
+                        }`}
+                      >
+                        {k.name}
+                      </button>
+                    ))
+                  ) : filteredTopHybrids.length === 0 ? (
+                    <div className="py-4 text-center text-xs text-[#8E94B7]">
+                      Hybrid tidak ditemukan.
+                    </div>
+                  ) : (
+                    filteredTopHybrids.map((h) => (
+                      <button
+                        key={h.hybridKey}
+                        onClick={() => {
+                          setSelectedTopHybridKey(h.hybridKey);
+                          setIsDropdownOpen(false);
+                          setSearchTerm("");
+                        }}
+                        className={`w-full text-left px-5 py-2.5 rounded-full font-semibold text-[11px] uppercase transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                          effectiveTopHybrid?.hybridKey === h.hybridKey
+                            ? "bg-[#edecff] text-primary"
+                            : "text-[#635b6e] hover:bg-[#fbf8ff]"
+                        }`}
+                      >
+                        <span className="truncate">{h.hybridName}</span>
+                        <span className="text-[10px] font-bold text-[#8E94B7] shrink-0 normal-case">
+                          {h.cropType}
+                        </span>
+                      </button>
+                    ))
+                  )}
                 </div>
               </div>
             )}
@@ -1215,7 +1814,10 @@ export default function HomeTab({
             </button>
             <button
               type="button"
-              onClick={() => setHomeInputMode("closing")}
+              onClick={() => {
+                setInputFocusDimension("partner");
+                setHomeInputMode("closing");
+              }}
               className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 homeInputMode === "closing"
                   ? "bg-primary text-white shadow-sm"
@@ -1260,7 +1862,15 @@ export default function HomeTab({
                       <span className="text-primary">({activeInputMonthKey.toUpperCase()})</span>
                     </h2>
                     <p className="text-[11px] text-[#635b6e] mt-0.5">
-                      Pilih <strong className="text-[#181a2c]">Crops</strong> untuk menampilkan langsung seluruh hybrid & input <strong className="text-[#181a2c]">W1–W4 tanpa nomor Lot</strong>.
+                      {inputFocusDimension === "partner" ? (
+                        <>
+                          Pilih <strong className="text-[#181a2c]">Crops</strong> untuk menampilkan langsung seluruh hybrid & input <strong className="text-[#181a2c]">W1–W4 tanpa nomor Lot</strong>.
+                        </>
+                      ) : (
+                        <>
+                          Pilih <strong className="text-[#181a2c]">Hybrid</strong> di atas untuk menampilkan langsung seluruh <strong className="text-[#181a2c]">Channel Partner</strong> & input <strong className="text-[#181a2c]">W1–W4 tanpa nomor Lot</strong>.
+                        </>
+                      )}
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-[#f4f2ff] border border-[#dce2ff] text-[10px] font-bold text-primary uppercase tracking-wider">
@@ -1269,67 +1879,80 @@ export default function HomeTab({
                   </span>
                 </div>
 
-                {/* Week W1-W4 Pills + Visit Date Picker */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                  <div className="sm:col-span-7 space-y-1">
-                    <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
-                      Pilih Minggu (W1–W4)
-                    </label>
-                    <div className="grid grid-cols-4 gap-1.5 p-1 bg-[#f4f2ff] rounded-xl">
-                      {WEEK_KEYS.map((wk) => {
-                        const isSel = activeInputWeekKey === wk;
-                        const filledInCropCount = cropHybridsList.filter((it) =>
-                          Boolean(it.summary?.weeklyMonth?.[wk]),
-                        ).length;
+                {/* Crops Selector Pills (partner mode) OR Active Hybrid summary strip (hybrid mode) */}
+                {inputFocusDimension === "partner" ? (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
+                        Pilihan Crops (Tampilkan Semua Hybrid)
+                      </label>
+                      <span className="text-[10px] font-semibold text-[#635b6e]">
+                        Mitra: <strong className="text-[#181a2c]">{selectedKiosk}</strong>
+                        {employeeDivisionGroup && employeeDivisionGroup.toLowerCase() !== "all" && (
+                          <span className="ml-1.5 text-primary">
+                            · Divisi: {employeeDivisionGroup}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div
+                      className={`grid gap-2 ${
+                        allowedCrops.length === 1
+                          ? "grid-cols-1"
+                          : allowedCrops.length === 2
+                            ? "grid-cols-2"
+                            : "grid-cols-3"
+                      }`}
+                    >
+                      {allowedCrops.map((crop) => {
+                        const isSel = effectiveWeeklyCrop === crop;
+                        const count = (hybridsByCrop[crop] || []).length;
                         return (
                           <button
-                            key={wk}
+                            key={crop}
                             type="button"
-                            onClick={() => onSelectWeekKey?.(wk)}
-                            className={`py-2 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                            onClick={() => {
+                              setSelectedWeeklyCrop(crop);
+                              setHighlightedHybridKey(null);
+                            }}
+                            className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                               isSel
-                                ? "bg-white text-primary shadow-sm"
-                                : "text-[#635b6e] hover:text-[#181a2c]"
+                                ? "bg-primary border-primary text-white shadow-sm"
+                                : "bg-[#fbf8ff] border-[#e6e7f7] text-[#434655] hover:bg-[#f4f2ff]"
                             }`}
                           >
-                            <span>{wk.toUpperCase()}</span>
-                            {filledInCropCount > 0 && (
-                              <span
-                                className={`px-1 rounded text-[9px] font-mono ${
-                                  isSel
-                                    ? "bg-emerald-100 text-emerald-700"
-                                    : "bg-white/80 text-emerald-700"
-                                }`}
-                              >
-                                {filledInCropCount}
-                              </span>
-                            )}
+                            <span className="truncate">{crop}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums shrink-0 ${
+                                isSel
+                                  ? "bg-white/20 text-white"
+                                  : "bg-white border border-[#e6e7f7] text-[#635b6e]"
+                              }`}
+                            >
+                              {count}
+                            </span>
                           </button>
                         );
                       })}
                     </div>
                   </div>
-                  <div className="sm:col-span-5 space-y-1">
-                    <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
-                      Tanggal Kunjungan
-                    </label>
-                    <input
-                      type="date"
-                      value={selectedVisitDate || getTodayIsoLocal()}
-                      onChange={(e) => onChangeVisitDate?.(e.target.value)}
-                      className="w-full h-10 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-3 font-bold text-xs text-[#181a2c] outline-none focus:border-primary transition-all"
-                    />
-                  </div>
-                </div>
-
-                {/* Crops Selector Pills (scoped by employee division group) */}
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
-                      Pilihan Crops (Tampilkan Semua Hybrid)
-                    </label>
-                    <span className="text-[10px] font-semibold text-[#635b6e]">
-                      Mitra: <strong className="text-[#181a2c]">{selectedKiosk}</strong>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#fbf8ff] border border-[#e6e7f7]">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="text-[#8E94B7] font-bold uppercase text-[10px] tracking-wider">
+                        Hybrid Aktif:
+                      </span>
+                      <strong className="text-[#181a2c]">
+                        {effectiveTopHybrid?.hybridName || "-"}
+                      </strong>
+                      {effectiveTopHybrid && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#eef2ff] text-primary text-[10px] font-bold">
+                          {effectiveTopHybrid.cropType}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#635b6e]">
+                      {activeTableRows.length} Channel Partner
                       {employeeDivisionGroup && employeeDivisionGroup.toLowerCase() !== "all" && (
                         <span className="ml-1.5 text-primary">
                           · Divisi: {employeeDivisionGroup}
@@ -1337,47 +1960,7 @@ export default function HomeTab({
                       )}
                     </span>
                   </div>
-                  <div
-                    className={`grid gap-2 ${
-                      allowedCrops.length === 1
-                        ? "grid-cols-1"
-                        : allowedCrops.length === 2
-                          ? "grid-cols-2"
-                          : "grid-cols-3"
-                    }`}
-                  >
-                    {allowedCrops.map((crop) => {
-                      const isSel = effectiveWeeklyCrop === crop;
-                      const count = (hybridsByCrop[crop] || []).length;
-                      return (
-                        <button
-                          key={crop}
-                          type="button"
-                          onClick={() => {
-                            setSelectedWeeklyCrop(crop);
-                            setHighlightedHybridKey(null);
-                          }}
-                          className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                            isSel
-                              ? "bg-primary border-primary text-white shadow-sm"
-                              : "bg-[#fbf8ff] border-[#e6e7f7] text-[#434655] hover:bg-[#f4f2ff]"
-                          }`}
-                        >
-                          <span className="truncate">{crop}</span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums shrink-0 ${
-                              isSel
-                                ? "bg-white/20 text-white"
-                                : "bg-white border border-[#e6e7f7] text-[#635b6e]"
-                            }`}
-                          >
-                            {count}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                )}
 
                 {/* Search + Batch Save Bar */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1389,7 +1972,11 @@ export default function HomeTab({
                       type="text"
                       value={weeklyHybridSearch}
                       onChange={(e) => setWeeklyHybridSearch(e.target.value)}
-                      placeholder={`Cari hybrid di ${effectiveWeeklyCrop}...`}
+                      placeholder={
+                        inputFocusDimension === "partner"
+                          ? `Cari hybrid di ${effectiveWeeklyCrop}...`
+                          : "Cari channel partner..."
+                      }
                       className="w-full h-10 bg-[#fbf8ff] border border-[#e6e7f7] rounded-xl pl-9 pr-8 text-xs font-semibold text-[#181a2c] outline-none focus:border-primary"
                     />
                     {weeklyHybridSearch && (
@@ -1403,10 +1990,25 @@ export default function HomeTab({
                       </button>
                     )}
                   </div>
+                  {activeColumnFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleResetAllColumnFilters}
+                      className="h-10 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">
+                        filter_alt_off
+                      </span>
+                      <span>Reset Filter ({activeColumnFilterCount})</span>
+                    </button>
+                  )}
                   {dirtyCropItems.length > 0 && (
                     <button
                       type="button"
-                      disabled={isSavingAllWeekly || !selectedPartnerId}
+                      disabled={
+                        isSavingAllWeekly ||
+                        (inputFocusDimension === "partner" && !selectedPartnerId)
+                      }
                       onClick={handleSaveAllDirtyWeekly}
                       className="h-10 px-4 rounded-xl bg-gradient-to-r from-primary to-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm hover:opacity-95 cursor-pointer disabled:opacity-50"
                     >
@@ -1420,7 +2022,10 @@ export default function HomeTab({
                   )}
                   <button
                     type="button"
-                    onClick={() => setHomeInputMode("closing")}
+                    onClick={() => {
+                      setInputFocusDimension("partner");
+                      setHomeInputMode("closing");
+                    }}
                     className="h-10 px-3 rounded-xl bg-[#f4f2ff] hover:bg-[#e7e4ff] text-primary text-xs font-bold cursor-pointer"
                   >
                     Closing & Lot →
@@ -1443,62 +2048,122 @@ export default function HomeTab({
                 )}
               </div>
 
-              {/* Table of ALL Hybrids for the Selected Crop */}
+              {/* Table of ALL Hybrids (partner mode) or ALL Channel Partners (hybrid mode) */}
               <div className="bg-white rounded-[24px] border border-[#e6e7f7] shadow-[0_8px_28px_rgba(24,26,44,0.06)] overflow-hidden">
-                {cropHybridsList.length === 0 ? (
+                {activeTableRows.length === 0 ? (
                   <div className="p-8 text-center text-xs text-[#8E94B7]">
-                    Belum ada daftar hybrid untuk komoditas {effectiveWeeklyCrop} di katalog.
+                    {inputFocusDimension === "partner"
+                      ? `Belum ada daftar hybrid untuk komoditas ${effectiveWeeklyCrop} di katalog.`
+                      : "Belum ada daftar channel partner untuk ditampilkan."}
                   </div>
                 ) : (
                   <div className="overflow-x-auto custom-scrollbar">
                     <table className="w-full border-collapse text-left min-w-[760px]">
                       <thead>
                         <tr className="bg-[#f8f9ff] border-b border-[#e6e7f7] text-[10px] font-bold uppercase tracking-wider text-[#635b6e]">
-                          <th
-                            rowSpan={2}
-                            className="sticky left-0 z-20 bg-[#f8f9ff] px-2.5 py-2 text-left border-r border-[#e6e7f7] w-[125px] min-w-[118px] max-w-[132px] align-middle"
-                          >
-                            <div className="flex items-center justify-between gap-1">
-                              <span>Hybrid</span>
-                              {!isAllHybridsSelected && (
+                          {(() => {
+                            const labelFiltered = "label" in columnFilters;
+                            const labelSorted = sortConfig?.key === "label";
+                            const labelInfo = getSelectedSetForColumn("label");
+                            return (
+                              <th
+                                rowSpan={2}
+                                className="sticky left-0 z-20 bg-[#f8f9ff] px-2.5 py-2 text-left border-r border-[#e6e7f7] w-[125px] min-w-[118px] max-w-[132px] align-middle"
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span>
+                                    {inputFocusDimension === "partner"
+                                      ? "Hybrid"
+                                      : "Channel Partner"}
+                                  </span>
+                                  {labelFiltered && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSelectAllForColumn("label")}
+                                      className="text-[9px] font-bold text-primary hover:underline cursor-pointer normal-case"
+                                      title="Reset filter kolom"
+                                    >
+                                      Reset
+                                    </button>
+                                  )}
+                                </div>
                                 <button
                                   type="button"
-                                  onClick={handleSelectAllHybrids}
-                                  className="text-[9px] font-bold text-primary hover:underline cursor-pointer normal-case"
-                                  title="Pilih semua hybrid"
+                                  data-col-filter-trigger="label"
+                                  aria-label={
+                                    inputFocusDimension === "partner"
+                                      ? "Filter Hybrid"
+                                      : "Filter Channel Partner"
+                                  }
+                                  aria-expanded={activeFilterCol === "label"}
+                                  onClick={(e) =>
+                                    openOrToggleColumnFilter("label", e.currentTarget)
+                                  }
+                                  className={`w-full max-w-[112px] h-6 mt-1 px-1.5 rounded-md border text-[10px] font-semibold normal-case tracking-normal flex items-center justify-between gap-1 cursor-pointer transition-colors ${
+                                    labelFiltered || labelSorted
+                                      ? "bg-[#eef2ff] border-primary text-primary"
+                                      : "bg-white border-[#dce2ff] text-[#181a2c] hover:border-primary"
+                                  }`}
                                 >
-                                  Reset
+                                  <span className="truncate">
+                                    {labelFiltered
+                                      ? `${labelInfo.selectedSet.size} / ${labelInfo.allTokens.length}`
+                                      : `Semua (${labelInfo.allTokens.length})`}
+                                  </span>
+                                  <span className="material-symbols-outlined text-[13px] shrink-0">
+                                    {activeFilterCol === "label"
+                                      ? "expand_less"
+                                      : "expand_more"}
+                                  </span>
                                 </button>
-                              )}
-                            </div>
-                            <button
-                              ref={hybridFilterBtnRef}
-                              type="button"
-                              aria-label="Filter Hybrid"
-                              aria-expanded={isHybridFilterOpen}
-                              onClick={openOrToggleHybridFilter}
-                              className={`w-full max-w-[112px] h-6 mt-1 px-1.5 rounded-md border text-[10px] font-semibold normal-case tracking-normal flex items-center justify-between gap-1 cursor-pointer transition-colors ${
-                                !isAllHybridsSelected
-                                  ? "bg-[#eef2ff] border-primary text-primary"
-                                  : "bg-white border-[#dce2ff] text-[#181a2c] hover:border-primary"
-                              }`}
-                            >
-                              <span className="truncate">
-                                {isAllHybridsSelected
-                                  ? `Semua (${allCropHybridKeys.length})`
-                                  : `${effectiveSelectedSet.size} / ${allCropHybridKeys.length}`}
-                              </span>
-                              <span className="material-symbols-outlined text-[13px] shrink-0">
-                                {isHybridFilterOpen ? "expand_less" : "expand_more"}
-                              </span>
-                            </button>
-                          </th>
-                          <th
-                            rowSpan={2}
-                            className="px-3 py-2.5 text-right border-r border-[#e6e7f7] whitespace-nowrap"
-                          >
-                            Opening Inv
-                          </th>
+                              </th>
+                            );
+                          })()}
+
+                          {(() => {
+                            const openFiltered = "opening" in columnFilters;
+                            const openSorted = sortConfig?.key === "opening";
+                            const openInfo = getSelectedSetForColumn("opening");
+                            return (
+                              <th
+                                rowSpan={2}
+                                className="px-2.5 py-2 text-right border-r border-[#e6e7f7] whitespace-nowrap align-middle"
+                              >
+                                <div className="flex flex-col items-end gap-1">
+                                  <span>Opening Inv</span>
+                                  <button
+                                    type="button"
+                                    data-col-filter-trigger="opening"
+                                    aria-label="Filter Opening Inv"
+                                    aria-expanded={activeFilterCol === "opening"}
+                                    onClick={(e) =>
+                                      openOrToggleColumnFilter("opening", e.currentTarget)
+                                    }
+                                    className={`h-6 px-1.5 rounded-md border text-[10px] font-semibold normal-case tracking-normal inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                      openFiltered || openSorted
+                                        ? "bg-[#eef2ff] border-primary text-primary"
+                                        : "bg-white border-[#dce2ff] text-[#434655] hover:border-primary"
+                                    }`}
+                                  >
+                                    <span className="material-symbols-outlined text-[11px]">
+                                      filter_alt
+                                    </span>
+                                    <span>
+                                      {openFiltered
+                                        ? `${openInfo.selectedSet.size}/${openInfo.allTokens.length}`
+                                        : "Semua"}
+                                    </span>
+                                    <span className="material-symbols-outlined text-[12px]">
+                                      {activeFilterCol === "opening"
+                                        ? "expand_less"
+                                        : "expand_more"}
+                                    </span>
+                                  </button>
+                                </div>
+                              </th>
+                            );
+                          })()}
+
                           {WEEK_KEYS.map((wk) => {
                             const isActiveWk = activeInputWeekKey === wk;
                             return (
@@ -1522,37 +2187,175 @@ export default function HomeTab({
                               </th>
                             );
                           })}
-                          <th
-                            rowSpan={2}
-                            className="px-3 py-2.5 text-right border-r border-[#e6e7f7] whitespace-nowrap"
-                          >
-                            End Inv
-                          </th>
-                          <th
-                            rowSpan={2}
-                            className="px-2.5 py-2.5 text-center whitespace-nowrap"
-                          >
-                            Aksi
-                          </th>
+
+                          {(() => {
+                            const endFiltered = "end_inv" in columnFilters;
+                            const endSorted = sortConfig?.key === "end_inv";
+                            const endInfo = getSelectedSetForColumn("end_inv");
+                            return (
+                              <th
+                                rowSpan={2}
+                                className="px-2.5 py-2 text-right border-r border-[#e6e7f7] whitespace-nowrap align-middle"
+                              >
+                                <div className="flex flex-col items-end gap-1">
+                                  <span>End Inv</span>
+                                  <button
+                                    type="button"
+                                    data-col-filter-trigger="end_inv"
+                                    aria-label="Filter End Inv"
+                                    aria-expanded={activeFilterCol === "end_inv"}
+                                    onClick={(e) =>
+                                      openOrToggleColumnFilter("end_inv", e.currentTarget)
+                                    }
+                                    className={`h-6 px-1.5 rounded-md border text-[10px] font-semibold normal-case tracking-normal inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                      endFiltered || endSorted
+                                        ? "bg-[#eef2ff] border-primary text-primary"
+                                        : "bg-white border-[#dce2ff] text-[#434655] hover:border-primary"
+                                    }`}
+                                  >
+                                    <span className="material-symbols-outlined text-[11px]">
+                                      filter_alt
+                                    </span>
+                                    <span>
+                                      {endFiltered
+                                        ? `${endInfo.selectedSet.size}/${endInfo.allTokens.length}`
+                                        : "Semua"}
+                                    </span>
+                                    <span className="material-symbols-outlined text-[12px]">
+                                      {activeFilterCol === "end_inv"
+                                        ? "expand_less"
+                                        : "expand_more"}
+                                    </span>
+                                  </button>
+                                </div>
+                              </th>
+                            );
+                          })()}
+
+                          {(() => {
+                            const aksiFiltered = "aksi" in columnFilters;
+                            const aksiSorted = sortConfig?.key === "aksi";
+                            const aksiInfo = getSelectedSetForColumn("aksi");
+                            return (
+                              <th
+                                rowSpan={2}
+                                className="px-2.5 py-2 text-center whitespace-nowrap align-middle"
+                              >
+                                <div className="flex flex-col items-center gap-1">
+                                  <span>Aksi</span>
+                                  <button
+                                    type="button"
+                                    data-col-filter-trigger="aksi"
+                                    aria-label="Filter Status Aksi"
+                                    aria-expanded={activeFilterCol === "aksi"}
+                                    onClick={(e) =>
+                                      openOrToggleColumnFilter("aksi", e.currentTarget)
+                                    }
+                                    className={`h-6 px-1.5 rounded-md border text-[10px] font-semibold normal-case tracking-normal inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                      aksiFiltered || aksiSorted
+                                        ? "bg-[#eef2ff] border-primary text-primary"
+                                        : "bg-white border-[#dce2ff] text-[#434655] hover:border-primary"
+                                    }`}
+                                  >
+                                    <span className="material-symbols-outlined text-[11px]">
+                                      filter_alt
+                                    </span>
+                                    <span>
+                                      {aksiFiltered
+                                        ? `${aksiInfo.selectedSet.size}/${aksiInfo.allTokens.length}`
+                                        : "Semua"}
+                                    </span>
+                                    <span className="material-symbols-outlined text-[12px]">
+                                      {activeFilterCol === "aksi"
+                                        ? "expand_less"
+                                        : "expand_more"}
+                                    </span>
+                                  </button>
+                                </div>
+                              </th>
+                            );
+                          })()}
                         </tr>
                         <tr className="bg-[#f8f9ff] border-b border-[#e6e7f7] text-[9.5px] font-bold uppercase tracking-wider">
                           {WEEK_KEYS.map((wk) => {
                             const isActiveWk = activeInputWeekKey === wk;
+                            const inColKey = `${wk}_in` as ColumnFilterKey;
+                            const pogColKey = `${wk}_pog` as ColumnFilterKey;
+                            const inFiltered = inColKey in columnFilters;
+                            const pogFiltered = pogColKey in columnFilters;
+                            const inSorted = sortConfig?.key === inColKey;
+                            const pogSorted = sortConfig?.key === pogColKey;
+                            const inInfo = getSelectedSetForColumn(inColKey);
+                            const pogInfo = getSelectedSetForColumn(pogColKey);
                             return (
                               <React.Fragment key={`${wk}-sub`}>
                                 <th
-                                  className={`px-1.5 py-1.5 text-center text-[#154be2] border-r border-[#eceefe] ${
+                                  className={`px-1 py-1 text-center text-[#154be2] border-r border-[#eceefe] ${
                                     isActiveWk ? "bg-[#eef2ff]" : ""
                                   }`}
                                 >
-                                  In
+                                  <div className="flex flex-col items-center gap-0.5">
+                                    <span>In</span>
+                                    <button
+                                      type="button"
+                                      data-col-filter-trigger={inColKey}
+                                      aria-label={`Filter ${wk.toUpperCase()} In`}
+                                      aria-expanded={activeFilterCol === inColKey}
+                                      onClick={(e) =>
+                                        openOrToggleColumnFilter(inColKey, e.currentTarget)
+                                      }
+                                      className={`w-[58px] h-5 px-1 rounded border text-[9px] font-semibold normal-case tracking-normal flex items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+                                        inFiltered || inSorted
+                                          ? "bg-[#eef2ff] border-primary text-primary"
+                                          : "bg-white border-[#dce2ff] text-[#434655] hover:border-primary"
+                                      }`}
+                                    >
+                                      <span className="material-symbols-outlined text-[12px] shrink-0">
+                                        {activeFilterCol === inColKey
+                                          ? "expand_less"
+                                          : "expand_more"}
+                                      </span>
+                                      <span className="truncate">
+                                        {inFiltered
+                                          ? `${inInfo.selectedSet.size}`
+                                          : "All"}
+                                      </span>
+                                    </button>
+                                  </div>
                                 </th>
                                 <th
-                                  className={`px-1.5 py-1.5 text-center text-emerald-700 border-r border-[#e6e7f7] ${
+                                  className={`px-1 py-1 text-center text-emerald-700 border-r border-[#e6e7f7] ${
                                     isActiveWk ? "bg-[#eef2ff]" : ""
                                   }`}
                                 >
-                                  POG
+                                  <div className="flex flex-col items-center gap-0.5">
+                                    <span>POG</span>
+                                    <button
+                                      type="button"
+                                      data-col-filter-trigger={pogColKey}
+                                      aria-label={`Filter ${wk.toUpperCase()} POG`}
+                                      aria-expanded={activeFilterCol === pogColKey}
+                                      onClick={(e) =>
+                                        openOrToggleColumnFilter(pogColKey, e.currentTarget)
+                                      }
+                                      className={`w-[58px] h-5 px-1 rounded border text-[9px] font-semibold normal-case tracking-normal flex items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+                                        pogFiltered || pogSorted
+                                          ? "bg-emerald-50 border-emerald-500 text-emerald-700"
+                                          : "bg-white border-[#dce2ff] text-[#434655] hover:border-emerald-500"
+                                      }`}
+                                    >
+                                      <span className="material-symbols-outlined text-[12px] shrink-0">
+                                        {activeFilterCol === pogColKey
+                                          ? "expand_less"
+                                          : "expand_more"}
+                                      </span>
+                                      <span className="truncate">
+                                        {pogFiltered
+                                          ? `${pogInfo.selectedSet.size}`
+                                          : "All"}
+                                      </span>
+                                    </button>
+                                  </div>
                                 </th>
                               </React.Fragment>
                             );
@@ -1570,63 +2373,31 @@ export default function HomeTab({
                             w4: { in: 0, pog: 0 },
                           };
 
-                          const rows = filteredCropHybridsList.map((item) => {
-                            const rowDrafts = weeklyDrafts[item.hybridKey] || {};
-                            const wm = item.summary?.weeklyMonth;
-                            const dirtyWeeks = getDirtyWeeksForItem(item);
-                            const dirty = dirtyWeeks.length > 0;
+                          const rows = filteredComputedRows.map((comp) => {
+                            const {
+                              item,
+                              dirty,
+                              totalMonthInKg,
+                              totalMonthPogKg,
+                              totalMonthStockKg,
+                              weekCells,
+                            } = comp;
+                            const wm = item.weeklyMonth;
                             const isSavingRow =
-                              savingHybridKey === item.hybridKey || (isSavingAllWeekly && dirty);
-                            const rec = item.summary?.reconciliation;
-                            const isHighlighted = highlightedHybridKey === item.hybridKey;
-                            const wasJustSaved = rowSavedFlashKey === item.hybridKey && !dirty;
+                              savingHybridKey === item.rowKey || (isSavingAllWeekly && dirty);
+                            const rec = item.reconciliation;
+                            const isHighlighted = highlightedHybridKey === item.rowKey;
+                            const wasJustSaved = rowSavedFlashKey === item.rowKey && !dirty;
 
-                            let totalMonthInKg = 0;
-                            let totalMonthPogKg = 0;
-                            let runningMonthStock = item.openingKg;
-
-                            const weekCells = WEEK_KEYS.map((wk) => {
-                              const savedCell = wm?.[wk];
-                              const draft = rowDrafts[wk];
-                              const inStr =
-                                draft !== undefined
-                                  ? draft.inStr
-                                  : savedCell
-                                    ? String(savedCell.in ?? 0)
-                                    : "";
-                              const pogStr =
-                                draft !== undefined
-                                  ? draft.pogStr
-                                  : savedCell
-                                    ? String(savedCell.pog ?? 0)
-                                    : "";
-                              const inNum = inStr === "" ? 0 : Math.max(0, Number(inStr) || 0);
-                              const pogNum = pogStr === "" ? 0 : Math.max(0, Number(pogStr) || 0);
-                              totalMonthInKg = Number((totalMonthInKg + inNum).toFixed(4));
-                              totalMonthPogKg = Number((totalMonthPogKg + pogNum).toFixed(4));
-                              runningMonthStock = Math.max(
-                                0,
-                                Number((runningMonthStock + inNum - pogNum).toFixed(4)),
+                            weekCells.forEach((wc) => {
+                              footerWeekTotals[wc.wk].in = Number(
+                                (footerWeekTotals[wc.wk].in + wc.inNum).toFixed(4),
                               );
-                              footerWeekTotals[wk].in = Number(
-                                (footerWeekTotals[wk].in + inNum).toFixed(4),
+                              footerWeekTotals[wc.wk].pog = Number(
+                                (footerWeekTotals[wc.wk].pog + wc.pogNum).toFixed(4),
                               );
-                              footerWeekTotals[wk].pog = Number(
-                                (footerWeekTotals[wk].pog + pogNum).toFixed(4),
-                              );
-                              const savedInStr = savedCell ? String(savedCell.in ?? 0) : "";
-                              const savedPogStr = savedCell ? String(savedCell.pog ?? 0) : "";
-                              return {
-                                wk,
-                                savedCell,
-                                inStr,
-                                pogStr,
-                                isInDirty: draft !== undefined && draft.inStr !== savedInStr,
-                                isPogDirty: draft !== undefined && draft.pogStr !== savedPogStr,
-                              };
                             });
 
-                            const totalMonthStockKg = runningMonthStock;
                             footerOpening = Number((footerOpening + item.openingKg).toFixed(4));
                             footerEndInv = Number((footerEndInv + totalMonthStockKg).toFixed(4));
 
@@ -1648,9 +2419,9 @@ export default function HomeTab({
 
                             return (
                               <tr
-                                key={`${item.cropType}-${item.hybridKey}`}
+                                key={`${inputFocusDimension}-${item.cropType}-${item.rowKey}`}
                                 ref={(el) => {
-                                  hybridCardRefs.current[item.hybridKey] = el;
+                                  hybridCardRefs.current[item.rowKey] = el;
                                 }}
                                 className={`transition-colors ${rowBgClass}`}
                               >
@@ -1659,7 +2430,7 @@ export default function HomeTab({
                                 >
                                   <div className="flex flex-col gap-0.5 max-w-[112px]">
                                     <span className="font-bold text-[11px] text-[#181a2c] leading-tight whitespace-normal break-words">
-                                      {item.hybridName}
+                                      {item.label}
                                     </span>
                                     <div className="flex items-center gap-1 flex-wrap">
                                       {dirty && (
@@ -1700,7 +2471,7 @@ export default function HomeTab({
                                 {weekCells.map((wc) => {
                                   const isActiveWk = activeInputWeekKey === wc.wk;
                                   return (
-                                    <React.Fragment key={`${item.hybridKey}-${wc.wk}`}>
+                                    <React.Fragment key={`${item.rowKey}-${wc.wk}`}>
                                       <td
                                         className={`px-1 py-2 border-r border-[#eceefe] align-middle ${
                                           isActiveWk ? "bg-[#eef2ff]/45" : ""
@@ -1710,11 +2481,11 @@ export default function HomeTab({
                                           type="number"
                                           min="0"
                                           step="any"
-                                          aria-label={`${item.hybridName} ${wc.wk.toUpperCase()} In`}
+                                          aria-label={`${item.label} ${wc.wk.toUpperCase()} In`}
                                           value={wc.inStr}
                                           onChange={(e) =>
                                             handleUpdateWeeklyDraft(
-                                              item.hybridKey,
+                                              item.rowKey,
                                               wc.wk,
                                               wc.savedCell,
                                               "inStr",
@@ -1738,11 +2509,11 @@ export default function HomeTab({
                                           type="number"
                                           min="0"
                                           step="any"
-                                          aria-label={`${item.hybridName} ${wc.wk.toUpperCase()} POG`}
+                                          aria-label={`${item.label} ${wc.wk.toUpperCase()} POG`}
                                           value={wc.pogStr}
                                           onChange={(e) =>
                                             handleUpdateWeeklyDraft(
-                                              item.hybridKey,
+                                              item.rowKey,
                                               wc.wk,
                                               wc.savedCell,
                                               "pogStr",
@@ -1775,7 +2546,7 @@ export default function HomeTab({
                                 <td className="px-2.5 py-2 text-center whitespace-nowrap align-middle">
                                   <button
                                     type="button"
-                                    disabled={isSavingRow || !selectedPartnerId}
+                                    disabled={isSavingRow || !item.partnerId}
                                     onClick={() => handleSaveSingleHybridWeekly(item)}
                                     className={`h-8 px-2.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
                                       dirty
@@ -1795,27 +2566,25 @@ export default function HomeTab({
                             );
                           });
 
-                          if (filteredCropHybridsList.length === 0) {
+                          if (filteredComputedRows.length === 0) {
                             return (
                               <tr>
                                 <td
-                                  colSpan={12}
+                                  colSpan={13}
                                   className="px-6 py-8 text-center text-xs text-[#8E94B7]"
                                 >
                                   <div className="flex flex-col items-center gap-2">
                                     <span>
-                                      {effectiveSelectedSet.size === 0
-                                        ? "Belum ada hybrid yang dipilih pada filter."
-                                        : "Tidak ada hybrid yang cocok dengan filter / pencarian saat ini."}
+                                      Tidak ada baris yang cocok dengan filter / pencarian saat ini.
                                     </span>
                                     <div className="flex items-center gap-2">
-                                      {!isAllHybridsSelected && (
+                                      {activeColumnFilterCount > 0 && (
                                         <button
                                           type="button"
-                                          onClick={handleSelectAllHybrids}
+                                          onClick={handleResetAllColumnFilters}
                                           className="px-3 py-1.5 rounded-lg bg-[#f4f2ff] text-primary font-bold text-[11px] hover:bg-[#e7e4ff] cursor-pointer"
                                         >
-                                          Pilih Semua
+                                          Reset Semua Filter
                                         </button>
                                       )}
                                       {weeklyHybridSearch && (
@@ -1836,10 +2605,9 @@ export default function HomeTab({
 
                           return (
                             <>
-                              {rows}
-                              <tr className="bg-[#f8f9ff] border-t-2 border-[#dce2ff] font-bold text-xs">
-                                <td className="sticky left-0 z-10 bg-[#f8f9ff] px-2.5 py-2 text-[#181a2c] border-r border-[#e6e7f7] w-[125px] min-w-[118px] max-w-[132px] whitespace-normal leading-tight">
-                                  Total ({filteredCropHybridsList.length})
+                              <tr className="bg-[#eef2ff]/75 border-b-2 border-[#dce2ff] font-bold text-xs">
+                                <td className="sticky left-0 z-10 bg-[#eef2ff] px-2.5 py-2 text-[#181a2c] border-r border-[#e6e7f7] w-[125px] min-w-[118px] max-w-[132px] whitespace-normal leading-tight">
+                                  Total ({filteredComputedRows.length})
                                 </td>
                                 <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#434655] border-r border-[#e6e7f7] whitespace-nowrap">
                                   {fmtKg(footerOpening)} Kg
@@ -1861,6 +2629,7 @@ export default function HomeTab({
                                   —
                                 </td>
                               </tr>
+                              {rows}
                             </>
                           );
                         })()}
@@ -1870,98 +2639,248 @@ export default function HomeTab({
                 )}
               </div>
 
-              {isHybridFilterOpen &&
+              {activeFilterCol &&
                 typeof document !== "undefined" &&
                 createPortal(
-                  <div
-                    ref={hybridFilterMenuRef}
-                    style={{
-                      top: `${hybridFilterPos.top}px`,
-                      left: `${hybridFilterPos.left}px`,
-                    }}
-                    className="fixed z-[140] w-[248px] bg-white rounded-2xl border border-[#dce2ff] shadow-[0_16px_40px_rgba(24,26,44,0.18)] p-2.5 space-y-2 animate-in fade-in zoom-in-95 duration-150"
-                  >
-                    <div className="relative">
-                      <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8E94B7] text-[15px]">
-                        search
-                      </span>
-                      <input
-                        type="text"
-                        value={hybridFilterQuery}
-                        onChange={(e) => setHybridFilterQuery(e.target.value)}
-                        placeholder="Cari hybrid..."
-                        className="w-full h-8 bg-[#fbf8ff] border border-[#e6e7f7] rounded-lg pl-8 pr-2.5 text-[11px] font-semibold text-[#181a2c] outline-none focus:border-primary"
-                      />
-                    </div>
+                  (() => {
+                    const colInfo = getSelectedSetForColumn(activeFilterCol);
+                    const isNumericCol =
+                      activeFilterCol !== "label" && activeFilterCol !== "aksi";
+                    const colTitleMap: Record<ColumnFilterKey, string> = {
+                      label:
+                        inputFocusDimension === "partner"
+                          ? "Filter Hybrid"
+                          : "Filter Channel Partner",
+                      opening: "Filter Opening Inv",
+                      w1_in: "Filter W1 In",
+                      w1_pog: "Filter W1 POG",
+                      w2_in: "Filter W2 In",
+                      w2_pog: "Filter W2 POG",
+                      w3_in: "Filter W3 In",
+                      w3_pog: "Filter W3 POG",
+                      w4_in: "Filter W4 In",
+                      w4_pog: "Filter W4 POG",
+                      end_inv: "Filter End Inv",
+                      aksi: "Filter Status Aksi",
+                    };
+                    const isAscActive =
+                      sortConfig?.key === activeFilterCol && sortConfig.dir === "asc";
+                    const isDescActive =
+                      sortConfig?.key === activeFilterCol && sortConfig.dir === "desc";
 
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={handleSelectAllHybrids}
-                        className={`h-7 rounded-lg text-[10px] font-bold transition-colors cursor-pointer border ${
-                          isAllHybridsSelected
-                            ? "bg-primary text-white border-primary"
-                            : "bg-[#f4f2ff] text-primary border-[#dce2ff] hover:bg-[#e7e4ff]"
-                        }`}
+                    return (
+                      <div
+                        ref={hybridFilterMenuRef}
+                        style={{
+                          top: `${hybridFilterPos.top}px`,
+                          left: `${hybridFilterPos.left}px`,
+                        }}
+                        className="fixed z-[140] w-[256px] bg-white rounded-2xl border border-[#dce2ff] shadow-[0_16px_40px_rgba(24,26,44,0.18)] p-2.5 space-y-2 animate-in fade-in zoom-in-95 duration-150"
                       >
-                        Pilih Semua
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleUnselectAllHybrids}
-                        className={`h-7 rounded-lg text-[10px] font-bold transition-colors cursor-pointer border ${
-                          effectiveSelectedSet.size === 0
-                            ? "bg-rose-600 text-white border-rose-600"
-                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                        }`}
-                      >
-                        Unselect All
-                      </button>
-                    </div>
-
-                    <div className="max-h-[200px] overflow-y-auto custom-scrollbar divide-y divide-[#f3f4fb]">
-                      {cropHybridsList
-                        .filter(
-                          (it) =>
-                            !hybridFilterQuery.trim() ||
-                            it.hybridName
-                              .toLowerCase()
-                              .includes(hybridFilterQuery.trim().toLowerCase()),
-                        )
-                        .map((it) => {
-                          const checked = effectiveSelectedSet.has(it.hybridKey);
-                          return (
-                            <label
-                              key={it.hybridKey}
-                              className="flex items-center gap-2 px-1.5 py-1.5 hover:bg-[#f8f9ff] rounded-lg cursor-pointer select-none"
+                        <div className="flex items-center justify-between px-0.5">
+                          <span className="text-[11px] font-bold text-[#181a2c]">
+                            {colTitleMap[activeFilterCol]}
+                          </span>
+                          {(activeFilterCol in columnFilters ||
+                            sortConfig?.key === activeFilterCol) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleSelectAllForColumn(activeFilterCol);
+                                if (sortConfig?.key === activeFilterCol) {
+                                  setSortConfig(null);
+                                }
+                              }}
+                              className="text-[10px] font-bold text-primary hover:underline cursor-pointer"
                             >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => handleToggleHybridSelection(it.hybridKey)}
-                                className="size-3.5 rounded accent-primary cursor-pointer shrink-0"
-                              />
-                              <span className="text-[11px] font-semibold text-[#181a2c] leading-tight break-words">
-                                {it.hybridName}
-                              </span>
-                            </label>
-                          );
-                        })}
-                    </div>
+                              Reset
+                            </button>
+                          )}
+                        </div>
 
-                    <div className="pt-1.5 border-t border-[#eceefe] flex items-center justify-between">
-                      <span className="text-[10px] font-semibold text-[#635b6e]">
-                        {effectiveSelectedSet.size} / {allCropHybridKeys.length} dipilih
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setIsHybridFilterOpen(false)}
-                        className="px-2.5 py-1 rounded-lg bg-[#f4f2ff] hover:bg-[#e7e4ff] text-primary text-[10px] font-bold cursor-pointer"
-                      >
-                        Tutup
-                      </button>
-                    </div>
-                  </div>,
+                        {/* Quick Sort */}
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSortConfig(
+                                isAscActive
+                                  ? null
+                                  : { key: activeFilterCol, dir: "asc" },
+                              )
+                            }
+                            className={`h-7 rounded-lg text-[10px] font-bold transition-colors cursor-pointer border flex items-center justify-center gap-1 ${
+                              isAscActive
+                                ? "bg-primary text-white border-primary"
+                                : "bg-[#fbf8ff] text-[#434655] border-[#e6e7f7] hover:border-primary"
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-[13px]">
+                              arrow_upward
+                            </span>
+                            <span>{isNumericCol ? "Terkecil" : "A → Z"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSortConfig(
+                                isDescActive
+                                  ? null
+                                  : { key: activeFilterCol, dir: "desc" },
+                              )
+                            }
+                            className={`h-7 rounded-lg text-[10px] font-bold transition-colors cursor-pointer border flex items-center justify-center gap-1 ${
+                              isDescActive
+                                ? "bg-primary text-white border-primary"
+                                : "bg-[#fbf8ff] text-[#434655] border-[#e6e7f7] hover:border-primary"
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-[13px]">
+                              arrow_downward
+                            </span>
+                            <span>{isNumericCol ? "Terbesar" : "Z → A"}</span>
+                          </button>
+                        </div>
+
+                        {/* Quick Numeric Presets */}
+                        {isNumericCol && (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePresetNumericColumn(
+                                  activeFilterCol as Exclude<
+                                    ColumnFilterKey,
+                                    "label" | "aksi"
+                                  >,
+                                  "gt_zero",
+                                )
+                              }
+                              className="h-6 rounded-lg text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                            >
+                              {"> 0 (Ada Nilai)"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePresetNumericColumn(
+                                  activeFilterCol as Exclude<
+                                    ColumnFilterKey,
+                                    "label" | "aksi"
+                                  >,
+                                  "eq_zero",
+                                )
+                              }
+                              className="h-6 rounded-lg text-[10px] font-bold bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100 cursor-pointer"
+                            >
+                              {"= 0 (Kosong)"}
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="relative">
+                          <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8E94B7] text-[15px]">
+                            search
+                          </span>
+                          <input
+                            type="text"
+                            value={hybridFilterQuery}
+                            onChange={(e) => setHybridFilterQuery(e.target.value)}
+                            placeholder={
+                              activeFilterCol === "label"
+                                ? inputFocusDimension === "partner"
+                                  ? "Cari hybrid..."
+                                  : "Cari channel partner..."
+                                : isNumericCol
+                                  ? "Cari angka (Kg)..."
+                                  : "Cari status..."
+                            }
+                            className="w-full h-8 bg-[#fbf8ff] border border-[#e6e7f7] rounded-lg pl-8 pr-2.5 text-[11px] font-semibold text-[#181a2c] outline-none focus:border-primary"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectAllForColumn(activeFilterCol)}
+                            className={`h-7 rounded-lg text-[10px] font-bold transition-colors cursor-pointer border ${
+                              colInfo.isAllSelected
+                                ? "bg-primary text-white border-primary"
+                                : "bg-[#f4f2ff] text-primary border-[#dce2ff] hover:bg-[#e7e4ff]"
+                            }`}
+                          >
+                            Pilih Semua
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleUnselectAllForColumn(activeFilterCol)}
+                            className={`h-7 rounded-lg text-[10px] font-bold transition-colors cursor-pointer border ${
+                              colInfo.selectedSet.size === 0
+                                ? "bg-rose-600 text-white border-rose-600"
+                                : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            Unselect All
+                          </button>
+                        </div>
+
+                        <div className="max-h-[180px] overflow-y-auto custom-scrollbar divide-y divide-[#f3f4fb]">
+                          {activeFilterOptions
+                            .filter(
+                              (opt) =>
+                                !hybridFilterQuery.trim() ||
+                                opt.label
+                                  .toLowerCase()
+                                  .includes(hybridFilterQuery.trim().toLowerCase()),
+                            )
+                            .map((opt) => {
+                              const checked = colInfo.selectedSet.has(opt.token);
+                              return (
+                                <label
+                                  key={opt.token}
+                                  className="flex items-center justify-between gap-2 px-1.5 py-1.5 hover:bg-[#f8f9ff] rounded-lg cursor-pointer select-none"
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        handleToggleColumnToken(
+                                          activeFilterCol,
+                                          opt.token,
+                                        )
+                                      }
+                                      className="size-3.5 rounded accent-primary cursor-pointer shrink-0"
+                                    />
+                                    <span className="text-[11px] font-semibold text-[#181a2c] leading-tight break-words">
+                                      {opt.label}
+                                    </span>
+                                  </span>
+                                  {activeFilterCol !== "label" && (
+                                    <span className="text-[10px] font-mono text-[#8E94B7] shrink-0">
+                                      ({opt.count})
+                                    </span>
+                                  )}
+                                </label>
+                              );
+                            })}
+                        </div>
+
+                        <div className="pt-1.5 border-t border-[#eceefe] flex items-center justify-between">
+                          <span className="text-[10px] font-semibold text-[#635b6e]">
+                            {colInfo.selectedSet.size} / {colInfo.allTokens.length} dipilih
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setActiveFilterCol(null)}
+                            className="px-2.5 py-1 rounded-lg bg-[#f4f2ff] hover:bg-[#e7e4ff] text-primary text-[10px] font-bold cursor-pointer"
+                          >
+                            Tutup
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })(),
                   document.body,
                 )}
 
@@ -1969,7 +2888,10 @@ export default function HomeTab({
               {dirtyCropItems.length > 1 && (
                 <button
                   type="button"
-                  disabled={isSavingAllWeekly || !selectedPartnerId}
+                  disabled={
+                    isSavingAllWeekly ||
+                    (inputFocusDimension === "partner" && !selectedPartnerId)
+                  }
                   onClick={handleSaveAllDirtyWeekly}
                   className="w-full h-12 rounded-full bg-gradient-to-r from-primary to-cyan-500 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-[0_8px_20px_rgba(21,75,226,0.22)] hover:opacity-95 cursor-pointer disabled:opacity-50"
                 >
@@ -1978,73 +2900,77 @@ export default function HomeTab({
                   </span>
                   {isSavingAllWeekly
                     ? "Menyimpan Semua..."
-                    : `Simpan Semua Perubahan (${dirtyCropItems.length} Hybrid)`}
+                    : `Simpan Semua Perubahan (${dirtyCropItems.length} ${
+                        inputFocusDimension === "partner" ? "Hybrid" : "Channel Partner"
+                      })`}
                 </button>
               )}
 
-              {/* Optional Collapsible Custom Hybrid Entry */}
-              <div className="bg-white rounded-[22px] border border-[#e6e7f7] p-4 space-y-3">
-                <button
-                  type="button"
-                  onClick={() => setShowCustomHybridForm((v) => !v)}
-                  className="w-full flex items-center justify-between text-xs font-bold text-[#434655] cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-[17px] text-primary">
-                      add_circle
+              {/* Optional Collapsible Custom Hybrid Entry (partner mode only) */}
+              {inputFocusDimension === "partner" && (
+                <div className="bg-white rounded-[22px] border border-[#e6e7f7] p-4 space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomHybridForm((v) => !v)}
+                    className="w-full flex items-center justify-between text-xs font-bold text-[#434655] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[17px] text-primary">
+                        add_circle
+                      </span>
+                      Input Varietas Lain di Luar Katalog ({effectiveWeeklyCrop})
                     </span>
-                    Input Varietas Lain di Luar Katalog ({effectiveWeeklyCrop})
-                  </span>
-                  <span className="material-symbols-outlined text-[18px] text-[#8E94B7]">
-                    {showCustomHybridForm ? "expand_less" : "expand_more"}
-                  </span>
-                </button>
+                    <span className="material-symbols-outlined text-[18px] text-[#8E94B7]">
+                      {showCustomHybridForm ? "expand_less" : "expand_more"}
+                    </span>
+                  </button>
 
-                {showCustomHybridForm && (
-                  <div className="pt-2 border-t border-[#eceefe] space-y-3">
-                    <input
-                      type="text"
-                      value={customHybridName}
-                      onChange={(e) => setCustomHybridName(e.target.value)}
-                      placeholder={`Ketik Nama Hybrid Baru (${effectiveWeeklyCrop})...`}
-                      className="w-full h-10 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-3.5 font-bold text-xs text-[#111] outline-none focus:border-primary"
-                    />
-                    <div className="grid grid-cols-2 gap-2.5">
+                  {showCustomHybridForm && (
+                    <div className="pt-2 border-t border-[#eceefe] space-y-3">
                       <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={customHybridInStr}
-                        onChange={(e) => setCustomHybridInStr(e.target.value)}
-                        placeholder={`Stock In ${activeInputWeekKey.toUpperCase()} (Kg)`}
-                        className="w-full h-10 bg-white border border-[#dce2ff] rounded-xl px-3 font-bold font-mono text-xs text-[#154be2] outline-none focus:border-primary"
+                        type="text"
+                        value={customHybridName}
+                        onChange={(e) => setCustomHybridName(e.target.value)}
+                        placeholder={`Ketik Nama Hybrid Baru (${effectiveWeeklyCrop})...`}
+                        className="w-full h-10 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-3.5 font-bold text-xs text-[#111] outline-none focus:border-primary"
                       />
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={customHybridPogStr}
-                        onChange={(e) => setCustomHybridPogStr(e.target.value)}
-                        placeholder={`POG ${activeInputWeekKey.toUpperCase()} (Kg)`}
-                        className="w-full h-10 bg-white border border-emerald-200 rounded-xl px-3 font-bold font-mono text-xs text-emerald-700 outline-none focus:border-emerald-500"
-                      />
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={customHybridInStr}
+                          onChange={(e) => setCustomHybridInStr(e.target.value)}
+                          placeholder={`Stock In ${activeInputWeekKey.toUpperCase()} (Kg)`}
+                          className="w-full h-10 bg-white border border-[#dce2ff] rounded-xl px-3 font-bold font-mono text-xs text-[#154be2] outline-none focus:border-primary"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={customHybridPogStr}
+                          onChange={(e) => setCustomHybridPogStr(e.target.value)}
+                          placeholder={`POG ${activeInputWeekKey.toUpperCase()} (Kg)`}
+                          className="w-full h-10 bg-white border border-emerald-200 rounded-xl px-3 font-bold font-mono text-xs text-emerald-700 outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={
+                          savingHybridKey === "__CUSTOM__" ||
+                          !customHybridName.trim() ||
+                          !selectedPartnerId
+                        }
+                        onClick={handleSaveCustomWeeklySubmit}
+                        className="w-full h-10 rounded-xl bg-primary text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:bg-[#e0e0fa] disabled:text-[#8E94B7]"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">save</span>
+                        Simpan Varietas Baru ({activeInputWeekKey.toUpperCase()})
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      disabled={
-                        savingHybridKey === "__CUSTOM__" ||
-                        !customHybridName.trim() ||
-                        !selectedPartnerId
-                      }
-                      onClick={handleSaveCustomWeeklySubmit}
-                      className="w-full h-10 rounded-xl bg-primary text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:bg-[#e0e0fa] disabled:text-[#8E94B7]"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">save</span>
-                      Simpan Varietas Baru ({activeInputWeekKey.toUpperCase()})
-                    </button>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <>
