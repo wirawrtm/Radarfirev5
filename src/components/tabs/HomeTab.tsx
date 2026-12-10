@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { CROP_OPTIONS } from "../../utils/constants";
 import {
   cleanForMatch,
@@ -225,8 +226,17 @@ export default function HomeTab({
   const [homeInputMode, setHomeInputMode] = useState<HomeInputMode>("weekly");
   const [selectedWeeklyCrop, setSelectedWeeklyCrop] = useState<DivisionStrict>("Field Corn");
   const [weeklyHybridSearch, setWeeklyHybridSearch] = useState<string>("");
+  const [selectedHybridKeys, setSelectedHybridKeys] = useState<string[] | null>(null);
+  const [isHybridFilterOpen, setIsHybridFilterOpen] = useState(false);
+  const [hybridFilterQuery, setHybridFilterQuery] = useState("");
+  const [hybridFilterPos, setHybridFilterPos] = useState<{ top: number; left: number }>({
+    top: 0,
+    left: 0,
+  });
+  const hybridFilterBtnRef = useRef<HTMLButtonElement | null>(null);
+  const hybridFilterMenuRef = useRef<HTMLDivElement | null>(null);
   const [weeklyDrafts, setWeeklyDrafts] = useState<
-    Record<string, { inStr: string; pogStr: string }>
+    Record<string, Partial<Record<WeekKey, { inStr: string; pogStr: string }>>>
   >({});
   const [savingHybridKey, setSavingHybridKey] = useState<string | null>(null);
   const [isSavingAllWeekly, setIsSavingAllWeekly] = useState(false);
@@ -245,7 +255,7 @@ export default function HomeTab({
     type: "success" | "error";
     text: string;
   } | null>(null);
-  const hybridCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const hybridCardRefs = useRef<Record<string, HTMLElement | null>>({});
 
   // Determine allowed crops based on active employee's division group:
   // - Field Corn => ["Field Corn"]
@@ -499,12 +509,12 @@ export default function HomeTab({
     );
   }, [selectedPartnerId, selectedKioskObj?.division_group, allowedCrops]);
 
-  // Reset inline weekly drafts whenever partner/month/week changes
+  // Reset inline weekly drafts whenever partner or month changes
   useEffect(() => {
     setWeeklyDrafts({});
     setWeeklyFeedback(null);
     setRowSavedFlashKey(null);
-  }, [selectedPartnerId, activeInputMonthKey, activeInputWeekKey]);
+  }, [selectedPartnerId, activeInputMonthKey]);
 
   // Scroll highlighted hybrid card into view after jumping from Closing tab
   useEffect(() => {
@@ -641,32 +651,138 @@ export default function HomeTab({
     });
   }, [materialsList, hybridsCatalog, hybridCatalogLookup, allowedCrops]);
 
+  const allCropHybridKeys = useMemo(
+    () => cropHybridsList.map((it) => it.hybridKey),
+    [cropHybridsList],
+  );
+
+  const effectiveSelectedSet = useMemo(() => {
+    if (selectedHybridKeys === null) {
+      return new Set(allCropHybridKeys);
+    }
+    const allowed = new Set(allCropHybridKeys);
+    return new Set(selectedHybridKeys.filter((k) => allowed.has(k)));
+  }, [selectedHybridKeys, allCropHybridKeys]);
+
+  const isAllHybridsSelected =
+    selectedHybridKeys === null ||
+    (allCropHybridKeys.length > 0 && effectiveSelectedSet.size === allCropHybridKeys.length);
+
+  const handleSelectAllHybrids = () => setSelectedHybridKeys(null);
+  const handleUnselectAllHybrids = () => setSelectedHybridKeys([]);
+  const handleToggleHybridSelection = (hybridKey: string) => {
+    const next = new Set(effectiveSelectedSet);
+    if (next.has(hybridKey)) {
+      next.delete(hybridKey);
+    } else {
+      next.add(hybridKey);
+    }
+    if (next.size >= allCropHybridKeys.length) {
+      setSelectedHybridKeys(null);
+    } else {
+      setSelectedHybridKeys(Array.from(next));
+    }
+  };
+
+  const openOrToggleHybridFilter = () => {
+    if (isHybridFilterOpen) {
+      setIsHybridFilterOpen(false);
+      return;
+    }
+    const rect = hybridFilterBtnRef.current?.getBoundingClientRect();
+    if (rect) {
+      const menuWidth = 248;
+      const clampedLeft = Math.max(
+        8,
+        Math.min(rect.left, window.innerWidth - menuWidth - 8),
+      );
+      const clampedTop = Math.max(
+        8,
+        Math.min(rect.bottom + 6, window.innerHeight - 330),
+      );
+      setHybridFilterPos({ top: clampedTop, left: clampedLeft });
+    }
+    setHybridFilterQuery("");
+    setIsHybridFilterOpen(true);
+  };
+
+  useEffect(() => {
+    setSelectedHybridKeys(null);
+    setIsHybridFilterOpen(false);
+    setHybridFilterQuery("");
+  }, [effectiveWeeklyCrop, selectedPartnerId]);
+
+  useEffect(() => {
+    if (!isHybridFilterOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (hybridFilterBtnRef.current?.contains(target)) return;
+      if (hybridFilterMenuRef.current?.contains(target)) return;
+      setIsHybridFilterOpen(false);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsHybridFilterOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [isHybridFilterOpen]);
+
   const filteredCropHybridsList = useMemo(() => {
     const sq = weeklyHybridSearch.trim().toLowerCase();
-    if (!sq) return cropHybridsList;
-    return cropHybridsList.filter(
-      (it) =>
+    return cropHybridsList.filter((it) => {
+      if (!effectiveSelectedSet.has(it.hybridKey)) {
+        return false;
+      }
+      if (!sq) return true;
+      return (
         it.hybridName.toLowerCase().includes(sq) ||
-        it.sku.toLowerCase().includes(sq),
-    );
-  }, [cropHybridsList, weeklyHybridSearch]);
+        it.sku.toLowerCase().includes(sq)
+      );
+    });
+  }, [cropHybridsList, weeklyHybridSearch, effectiveSelectedSet]);
 
-  const isCropHybridDirty = (item: (typeof cropHybridsList)[number]) => {
-    const draft = weeklyDrafts[item.hybridKey];
-    if (!draft) return false;
-    const savedIn = item.savedCell ? String(item.savedCell.in ?? 0) : "";
-    const savedPog = item.savedCell ? String(item.savedCell.pog ?? 0) : "";
-    return draft.inStr !== savedIn || draft.pogStr !== savedPog;
+  const getDirtyWeeksForItem = (item: (typeof cropHybridsList)[number]): WeekKey[] => {
+    const rowDrafts = weeklyDrafts[item.hybridKey];
+    if (!rowDrafts) return [];
+    const wm = item.summary?.weeklyMonth;
+    const dirtyWeeks: WeekKey[] = [];
+    WEEK_KEYS.forEach((wk) => {
+      const d = rowDrafts[wk];
+      if (!d) return;
+      const cell = wm?.[wk];
+      const savedIn = cell ? String(cell.in ?? 0) : "";
+      const savedPog = cell ? String(cell.pog ?? 0) : "";
+      if (d.inStr !== savedIn || d.pogStr !== savedPog) {
+        dirtyWeeks.push(wk);
+      }
+    });
+    return dirtyWeeks;
   };
+
+  const isCropHybridDirty = (item: (typeof cropHybridsList)[number]) =>
+    getDirtyWeeksForItem(item).length > 0;
 
   const dirtyCropItems = useMemo(
     () =>
       cropHybridsList.filter((item) => {
-        const draft = weeklyDrafts[item.hybridKey];
-        if (!draft) return false;
-        const savedIn = item.savedCell ? String(item.savedCell.in ?? 0) : "";
-        const savedPog = item.savedCell ? String(item.savedCell.pog ?? 0) : "";
-        return draft.inStr !== savedIn || draft.pogStr !== savedPog;
+        const rowDrafts = weeklyDrafts[item.hybridKey];
+        if (!rowDrafts) return false;
+        const wm = item.summary?.weeklyMonth;
+        return WEEK_KEYS.some((wk) => {
+          const d = rowDrafts[wk];
+          if (!d) return false;
+          const cell = wm?.[wk];
+          const savedIn = cell ? String(cell.in ?? 0) : "";
+          const savedPog = cell ? String(cell.pog ?? 0) : "";
+          return d.inStr !== savedIn || d.pogStr !== savedPog;
+        });
       }),
     [cropHybridsList, weeklyDrafts],
   );
@@ -687,20 +803,25 @@ export default function HomeTab({
 
   const handleUpdateWeeklyDraft = (
     hybridKey: string,
+    weekKey: WeekKey,
     savedCell: NonNullable<HybridSummaryRow["weeklyMonth"]>[WeekKey] | undefined,
     field: "inStr" | "pogStr",
     value: string,
   ) => {
     setWeeklyDrafts((prev) => {
-      const existing = prev[hybridKey] || {
+      const rowDrafts = prev[hybridKey] || {};
+      const existing = rowDrafts[weekKey] || {
         inStr: savedCell ? String(savedCell.in ?? 0) : "",
         pogStr: savedCell ? String(savedCell.pog ?? 0) : "",
       };
       return {
         ...prev,
         [hybridKey]: {
-          ...existing,
-          [field]: value,
+          ...rowDrafts,
+          [weekKey]: {
+            ...existing,
+            [field]: value,
+          },
         },
       };
     });
@@ -716,48 +837,65 @@ export default function HomeTab({
       return;
     }
 
-    const draft = weeklyDrafts[item.hybridKey];
-    const rawIn = draft ? draft.inStr : item.savedCell ? String(item.savedCell.in ?? 0) : "";
-    const rawPog = draft ? draft.pogStr : item.savedCell ? String(item.savedCell.pog ?? 0) : "";
-    const inKg = rawIn === "" ? 0 : Number(rawIn);
-    const pogKg = rawPog === "" ? 0 : Number(rawPog);
+    const dirtyWeeks = getDirtyWeeksForItem(item);
+    const weeksToSave: WeekKey[] =
+      dirtyWeeks.length > 0 ? dirtyWeeks : [activeInputWeekKey];
 
-    if (!Number.isFinite(inKg) || inKg < 0 || !Number.isFinite(pogKg) || pogKg < 0) {
-      setWeeklyFeedback({
-        type: "error",
-        text: `Nilai Stock In dan POG untuk ${item.hybridName} tidak boleh negatif.`,
-      });
-      return;
+    const rowDrafts = weeklyDrafts[item.hybridKey] || {};
+    const wm = item.summary?.weeklyMonth;
+
+    const payloads: Array<{ weekKey: WeekKey; inKg: number; pogKg: number }> = [];
+    for (const wk of weeksToSave) {
+      const draft = rowDrafts[wk];
+      const cell = wm?.[wk];
+      const rawIn = draft ? draft.inStr : cell ? String(cell.in ?? 0) : "";
+      const rawPog = draft ? draft.pogStr : cell ? String(cell.pog ?? 0) : "";
+      const inKg = rawIn === "" ? 0 : Number(rawIn);
+      const pogKg = rawPog === "" ? 0 : Number(rawPog);
+      if (!Number.isFinite(inKg) || inKg < 0 || !Number.isFinite(pogKg) || pogKg < 0) {
+        setWeeklyFeedback({
+          type: "error",
+          text: `Nilai In dan POG untuk ${item.hybridName} (${wk.toUpperCase()}) tidak boleh negatif.`,
+        });
+        return;
+      }
+      payloads.push({ weekKey: wk, inKg, pogKg });
     }
 
     setSavingHybridKey(item.hybridKey);
     setWeeklyFeedback(null);
     try {
-      await onSaveWeeklyPartnerReport({
-        partnerId: selectedPartnerId,
-        partnerName: selectedKiosk,
-        hybridId: item.hybridId || null,
-        hybridName: item.hybridName,
-        cropType: item.cropType,
-        employeeId: checkerEmployeeId || selectedKioskObj?.pic_employee_id || null,
-        checkerName,
-        monthKey: activeInputMonthKey,
-        weekKey: activeInputWeekKey,
-        inKg,
-        pogKg,
-        visitDate: selectedVisitDate || getTodayIsoLocal(),
-        openingStock: item.openingKg,
-        cropYear,
-      });
+      const visitDate = selectedVisitDate || getTodayIsoLocal();
+      for (const p of payloads) {
+        await onSaveWeeklyPartnerReport({
+          partnerId: selectedPartnerId,
+          partnerName: selectedKiosk,
+          hybridId: item.hybridId || null,
+          hybridName: item.hybridName,
+          cropType: item.cropType,
+          employeeId: checkerEmployeeId || selectedKioskObj?.pic_employee_id || null,
+          checkerName,
+          monthKey: activeInputMonthKey,
+          weekKey: p.weekKey,
+          inKg: p.inKg,
+          pogKg: p.pogKg,
+          visitDate,
+          openingStock: item.openingKg,
+          cropYear,
+        });
+      }
       setWeeklyDrafts((prev) => {
         const next = { ...prev };
         delete next[item.hybridKey];
         return next;
       });
       setRowSavedFlashKey(item.hybridKey);
+      const savedSummary = payloads
+        .map((p) => `${p.weekKey.toUpperCase()} (In: ${fmtKg(p.inKg)}, POG: ${fmtKg(p.pogKg)})`)
+        .join(", ");
       setWeeklyFeedback({
         type: "success",
-        text: `${item.hybridName} (${activeInputWeekKey.toUpperCase()} · ${activeInputMonthKey.toUpperCase()}) tersimpan — In: ${fmtKg(inKg)} Kg, POG: ${fmtKg(pogKg)} Kg.`,
+        text: `${item.hybridName} (${activeInputMonthKey.toUpperCase()}) tersimpan — ${savedSummary}.`,
       });
     } catch (err: any) {
       setWeeklyFeedback({
@@ -782,56 +920,69 @@ export default function HomeTab({
       return;
     }
 
+    const tasks: Array<{
+      item: (typeof cropHybridsList)[number];
+      weekKey: WeekKey;
+      inKg: number;
+      pogKg: number;
+    }> = [];
+
     for (const item of dirtyCropItems) {
-      const draft = weeklyDrafts[item.hybridKey];
-      const inKg = draft.inStr === "" ? 0 : Number(draft.inStr);
-      const pogKg = draft.pogStr === "" ? 0 : Number(draft.pogStr);
-      if (!Number.isFinite(inKg) || inKg < 0 || !Number.isFinite(pogKg) || pogKg < 0) {
-        setWeeklyFeedback({
-          type: "error",
-          text: `Nilai Stock In dan POG untuk ${item.hybridName} tidak boleh negatif.`,
-        });
-        return;
+      const dirtyWeeks = getDirtyWeeksForItem(item);
+      const rowDrafts = weeklyDrafts[item.hybridKey] || {};
+      const wm = item.summary?.weeklyMonth;
+      for (const wk of dirtyWeeks) {
+        const draft = rowDrafts[wk];
+        const cell = wm?.[wk];
+        const rawIn = draft ? draft.inStr : cell ? String(cell.in ?? 0) : "";
+        const rawPog = draft ? draft.pogStr : cell ? String(cell.pog ?? 0) : "";
+        const inKg = rawIn === "" ? 0 : Number(rawIn);
+        const pogKg = rawPog === "" ? 0 : Number(rawPog);
+        if (!Number.isFinite(inKg) || inKg < 0 || !Number.isFinite(pogKg) || pogKg < 0) {
+          setWeeklyFeedback({
+            type: "error",
+            text: `Nilai In dan POG untuk ${item.hybridName} (${wk.toUpperCase()}) tidak boleh negatif.`,
+          });
+          return;
+        }
+        tasks.push({ item, weekKey: wk, inKg, pogKg });
       }
     }
 
     setIsSavingAllWeekly(true);
     setWeeklyFeedback(null);
-    let savedCount = 0;
+    let savedCells = 0;
     try {
       const visitDate = selectedVisitDate || getTodayIsoLocal();
-      const savedKeys: string[] = [];
-      for (const item of dirtyCropItems) {
-        const draft = weeklyDrafts[item.hybridKey];
-        const inKg = draft.inStr === "" ? 0 : Number(draft.inStr);
-        const pogKg = draft.pogStr === "" ? 0 : Number(draft.pogStr);
+      const savedHybridKeys = new Set<string>();
+      for (const t of tasks) {
         await onSaveWeeklyPartnerReport({
           partnerId: selectedPartnerId,
           partnerName: selectedKiosk,
-          hybridId: item.hybridId || null,
-          hybridName: item.hybridName,
-          cropType: item.cropType,
+          hybridId: t.item.hybridId || null,
+          hybridName: t.item.hybridName,
+          cropType: t.item.cropType,
           employeeId: checkerEmployeeId || selectedKioskObj?.pic_employee_id || null,
           checkerName,
           monthKey: activeInputMonthKey,
-          weekKey: activeInputWeekKey,
-          inKg,
-          pogKg,
+          weekKey: t.weekKey,
+          inKg: t.inKg,
+          pogKg: t.pogKg,
           visitDate,
-          openingStock: item.openingKg,
+          openingStock: t.item.openingKg,
           cropYear,
         });
-        savedKeys.push(item.hybridKey);
-        savedCount += 1;
+        savedHybridKeys.add(t.item.hybridKey);
+        savedCells += 1;
       }
       setWeeklyDrafts((prev) => {
         const next = { ...prev };
-        savedKeys.forEach((k) => delete next[k]);
+        savedHybridKeys.forEach((k) => delete next[k]);
         return next;
       });
       setWeeklyFeedback({
         type: "success",
-        text: `${savedCount} laporan hybrid (${activeInputWeekKey.toUpperCase()} · ${activeInputMonthKey.toUpperCase()}) berhasil disimpan.`,
+        text: `${savedHybridKeys.size} hybrid (${savedCells} input minggu) pada ${activeInputMonthKey.toUpperCase()} berhasil disimpan.`,
       });
     } catch (err: any) {
       setWeeklyFeedback({
@@ -839,7 +990,7 @@ export default function HomeTab({
         text:
           err?.diagnosticMessage ||
           err?.message ||
-          `Terjadi kesalahan saat menyimpan (${savedCount} tersimpan sebelumnya).`,
+          `Terjadi kesalahan saat menyimpan (${savedCells} sel tersimpan sebelumnya).`,
       });
     } finally {
       setIsSavingAllWeekly(false);
@@ -926,6 +1077,7 @@ export default function HomeTab({
       : allowedCrops[0];
     setSelectedWeeklyCrop(targetCrop);
     setWeeklyHybridSearch("");
+    setSelectedHybridKeys(null);
     setHighlightedHybridKey(cleanTarget);
     onSelectWeekKey?.(weekKey);
     setHomeInputMode("weekly");
@@ -1291,279 +1443,527 @@ export default function HomeTab({
                 )}
               </div>
 
-              {/* Direct List of ALL Hybrids for the Selected Crop */}
-              <div className="space-y-3">
-                {filteredCropHybridsList.length === 0 ? (
-                  <div className="bg-white rounded-[24px] border border-[#e6e7f7] p-8 text-center text-xs text-[#8E94B7]">
-                    {cropHybridsList.length === 0
-                      ? `Belum ada daftar hybrid untuk komoditas ${effectiveWeeklyCrop} di katalog.`
-                      : `Tidak ada hybrid yang cocok dengan "${weeklyHybridSearch}".`}
+              {/* Table of ALL Hybrids for the Selected Crop */}
+              <div className="bg-white rounded-[24px] border border-[#e6e7f7] shadow-[0_8px_28px_rgba(24,26,44,0.06)] overflow-hidden">
+                {cropHybridsList.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-[#8E94B7]">
+                    Belum ada daftar hybrid untuk komoditas {effectiveWeeklyCrop} di katalog.
                   </div>
                 ) : (
-                  filteredCropHybridsList.map((item) => {
-                    const draft = weeklyDrafts[item.hybridKey];
-                    const inStr =
-                      draft !== undefined
-                        ? draft.inStr
-                        : item.savedCell
-                          ? String(item.savedCell.in ?? 0)
-                          : "";
-                    const pogStr =
-                      draft !== undefined
-                        ? draft.pogStr
-                        : item.savedCell
-                          ? String(item.savedCell.pog ?? 0)
-                          : "";
-                    const inputInNum = inStr === "" ? 0 : Math.max(0, Number(inStr) || 0);
-                    const inputPogNum = pogStr === "" ? 0 : Math.max(0, Number(pogStr) || 0);
-                    const estWeekEnding = Math.max(
-                      0,
-                      Number((item.priorEnding + inputInNum - inputPogNum).toFixed(4)),
-                    );
-                    const dirty = isCropHybridDirty(item);
-                    const isSavingRow =
-                      savingHybridKey === item.hybridKey || (isSavingAllWeekly && dirty);
-                    const rec = item.summary?.reconciliation;
-                    const wm = item.summary?.weeklyMonth;
-                    const isHighlighted = highlightedHybridKey === item.hybridKey;
-                    const wasJustSaved = rowSavedFlashKey === item.hybridKey && !dirty;
-
-                    let totalMonthInKg = 0;
-                    let totalMonthPogKg = 0;
-                    let runningMonthStock = item.openingKg;
-                    WEEK_KEYS.forEach((wk) => {
-                      const wkIn =
-                        wk === activeInputWeekKey
-                          ? inputInNum
-                          : Math.max(0, safeParseFloat(wm?.[wk]?.in));
-                      const wkPog =
-                        wk === activeInputWeekKey
-                          ? inputPogNum
-                          : Math.max(0, safeParseFloat(wm?.[wk]?.pog));
-                      totalMonthInKg = Number((totalMonthInKg + wkIn).toFixed(4));
-                      totalMonthPogKg = Number((totalMonthPogKg + wkPog).toFixed(4));
-                      runningMonthStock = Math.max(
-                        0,
-                        Number((runningMonthStock + wkIn - wkPog).toFixed(4)),
-                      );
-                    });
-                    const totalMonthStockKg = runningMonthStock;
-
-                    return (
-                      <div
-                        key={`${item.cropType}-${item.hybridKey}`}
-                        ref={(el) => {
-                          hybridCardRefs.current[item.hybridKey] = el;
-                        }}
-                        className={`rounded-[22px] border p-3.5 transition-all space-y-2.5 ${
-                          isHighlighted
-                            ? "bg-amber-50/70 border-amber-400 shadow-[0_10px_28px_rgba(245,158,11,0.16)]"
-                            : dirty
-                              ? "bg-[#f6f8ff] border-primary/50 shadow-[0_8px_24px_rgba(21,75,226,0.10)]"
-                              : rec?.status === "mismatch"
-                                ? "bg-rose-50/40 border-rose-200"
-                                : "bg-white border-[#e6e7f7] shadow-[0_6px_18px_rgba(24,26,44,0.05)]"
-                        }`}
-                      >
-                        {/* Hybrid Header & Reconciliation Status */}
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 flex-wrap min-w-0">
-                            <span className="font-bold text-sm text-[#181a2c]">
-                              {item.hybridName}
-                            </span>
-                            {item.sku && (
-                              <span className="text-[10px] font-mono text-[#8E94B7] bg-[#f4f2ff] px-2 py-0.5 rounded-md">
-                                {item.sku}
-                              </span>
-                            )}
-                            {dirty && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">
-                                Belum Disimpan
-                              </span>
-                            )}
-                            {wasJustSaved && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
-                                Tersimpan ✓
-                              </span>
-                            )}
-                          </div>
-                          {rec ? (
-                            <span
-                              className={`text-[10px] font-bold px-2.5 py-0.5 rounded-md ${
-                                rec.status === "reconciled"
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : rec.status === "mismatch"
-                                    ? "bg-rose-100 text-rose-800"
-                                    : rec.status === "open"
-                                      ? "bg-blue-100 text-blue-800"
-                                      : "bg-slate-100 text-slate-600"
-                              }`}
-                            >
-                              {rec.status === "reconciled"
-                                ? "Reconciled (Cocok)"
-                                : rec.status === "mismatch"
-                                  ? `Selisih In ${rec.selisihInKg >= 0 ? "+" : ""}${fmtKg(rec.selisihInKg)} / POG ${rec.selisihPogKg >= 0 ? "+" : ""}${fmtKg(rec.selisihPogKg)} Kg`
-                                  : rec.status === "open"
-                                    ? "Open (Tercatat)"
-                                    : "Belum Input Mingguan"}
-                            </span>
-                          ) : (
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-500">
-                              Belum Ada Transaksi
-                            </span>
-                          )}
-                        </div>
-
-                        {/* W1-W4 Mini Strip (clickable to switch active week) */}
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {WEEK_KEYS.map((wk) => {
-                            const c = wm?.[wk];
-                            const isActiveWk = activeInputWeekKey === wk;
-                            return (
-                              <button
-                                key={wk}
-                                type="button"
-                                onClick={() => {
-                                  onSelectWeekKey?.(wk);
-                                  setHighlightedHybridKey(item.hybridKey);
-                                }}
-                                className={`text-left px-2 py-1.5 rounded-xl border transition-all cursor-pointer ${
-                                  isActiveWk
-                                    ? "bg-[#eef2ff] border-primary"
-                                    : c
-                                      ? "bg-[#fbfaff] border-[#dce2ff] hover:border-primary"
-                                      : "bg-[#fbfaff]/60 border-dashed border-[#dcdff2] hover:border-primary"
-                                }`}
-                              >
-                                <div className="flex items-center justify-between text-[9.5px] font-bold text-[#635b6e]">
-                                  <span>{wk.toUpperCase()}</span>
-                                  {c && <span className="size-1.5 rounded-full bg-emerald-500" />}
-                                </div>
-                                {c ? (
-                                  <div className="text-[10.5px] font-mono tabular-nums font-bold mt-0.5 truncate">
-                                    <span className="text-[#154be2]">+{fmtKg(c.in)}</span>
-                                    {" / "}
-                                    <span className="text-emerald-700">-{fmtKg(c.pog)}</span>
-                                  </div>
-                                ) : (
-                                  <div className="text-[9.5px] text-[#8E94B7] mt-0.5">—</div>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {/* Single-Row Total Summary + Active Week Inputs + Save */}
-                        <div className="grid grid-cols-2 sm:flex sm:flex-nowrap sm:items-end gap-2 pt-0.5">
-                          {/* Total Stock, Total In, & Total POG Summary */}
-                          <div className="col-span-2 sm:w-auto sm:shrink-0 grid grid-cols-3 divide-x divide-[#e6e7f7] rounded-xl bg-[#f8f9ff] border border-[#e6e7f7] h-9 items-center text-center">
-                            <div className="px-2 sm:px-2.5 flex flex-col justify-center min-w-[66px]">
-                              <span className="block text-[8.5px] leading-none font-bold uppercase tracking-tight text-[#8E94B7] whitespace-nowrap">
-                                Total Stock
-                              </span>
-                              <span className="text-[11px] leading-none font-extrabold font-mono tabular-nums text-[#181a2c] mt-0.5 whitespace-nowrap">
-                                {fmtKg(totalMonthStockKg)} Kg
-                              </span>
-                            </div>
-                            <div className="px-2 sm:px-2.5 flex flex-col justify-center min-w-[66px]">
-                              <span className="block text-[8.5px] leading-none font-bold uppercase tracking-tight text-[#8E94B7] whitespace-nowrap">
-                                Total In
-                              </span>
-                              <span className="text-[11px] leading-none font-extrabold font-mono tabular-nums text-[#154be2] mt-0.5 whitespace-nowrap">
-                                +{fmtKg(totalMonthInKg)} Kg
-                              </span>
-                            </div>
-                            <div className="px-2 sm:px-2.5 flex flex-col justify-center min-w-[66px]">
-                              <span className="block text-[8.5px] leading-none font-bold uppercase tracking-tight text-[#8E94B7] whitespace-nowrap">
-                                Total POG
-                              </span>
-                              <span className="text-[11px] leading-none font-extrabold font-mono tabular-nums text-emerald-700 mt-0.5 whitespace-nowrap">
-                                -{fmtKg(totalMonthPogKg)} Kg
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Stock In Wx */}
-                          <div className="sm:flex-1 sm:min-w-[82px] space-y-1">
-                            <label className="text-[9.5px] leading-none text-[#8E94B7] font-bold uppercase tracking-wider block truncate">
-                              Stock In {activeInputWeekKey.toUpperCase()} (Kg)
-                            </label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="any"
-                              value={inStr}
-                              onChange={(e) =>
-                                handleUpdateWeeklyDraft(
-                                  item.hybridKey,
-                                  item.savedCell,
-                                  "inStr",
-                                  e.target.value,
-                                )
-                              }
-                              placeholder="0"
-                              className="w-full h-9 bg-white border border-[#dce2ff] rounded-xl px-2.5 font-bold font-mono text-xs text-[#154be2] outline-none focus:border-primary"
-                            />
-                          </div>
-
-                          {/* POG Wx */}
-                          <div className="sm:flex-1 sm:min-w-[82px] space-y-1">
-                            <label className="text-[9.5px] leading-none text-[#8E94B7] font-bold uppercase tracking-wider block truncate">
-                              POG {activeInputWeekKey.toUpperCase()} (Kg)
-                            </label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="any"
-                              value={pogStr}
-                              onChange={(e) =>
-                                handleUpdateWeeklyDraft(
-                                  item.hybridKey,
-                                  item.savedCell,
-                                  "pogStr",
-                                  e.target.value,
-                                )
-                              }
-                              placeholder="0"
-                              className="w-full h-9 bg-white border border-emerald-200 rounded-xl px-2.5 font-bold font-mono text-xs text-emerald-700 outline-none focus:border-emerald-500"
-                            />
-                          </div>
-
-                          {/* Awal -> Akhir & Save */}
-                          <div className="col-span-2 flex items-center gap-2 sm:contents">
-                            <div className="flex-1 sm:flex-initial sm:shrink-0 h-9 bg-[#fbfaff] border border-[#eceefe] rounded-xl px-2.5 flex flex-col justify-center font-mono tabular-nums whitespace-nowrap">
-                              <span className="block text-[#8E94B7] font-sans font-bold uppercase text-[8.5px] leading-none">
-                                Awal → Akhir {activeInputWeekKey.toUpperCase()}
-                              </span>
-                              <span className="text-[10.5px] leading-none font-bold text-[#181a2c] mt-0.5">
-                                {fmtKg(item.priorEnding)} →{" "}
-                                <span className="text-primary">{fmtKg(estWeekEnding)} Kg</span>
-                              </span>
+                  <div className="overflow-x-auto custom-scrollbar">
+                    <table className="w-full border-collapse text-left min-w-[760px]">
+                      <thead>
+                        <tr className="bg-[#f8f9ff] border-b border-[#e6e7f7] text-[10px] font-bold uppercase tracking-wider text-[#635b6e]">
+                          <th
+                            rowSpan={2}
+                            className="sticky left-0 z-20 bg-[#f8f9ff] px-2.5 py-2 text-left border-r border-[#e6e7f7] w-[125px] min-w-[118px] max-w-[132px] align-middle"
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span>Hybrid</span>
+                              {!isAllHybridsSelected && (
+                                <button
+                                  type="button"
+                                  onClick={handleSelectAllHybrids}
+                                  className="text-[9px] font-bold text-primary hover:underline cursor-pointer normal-case"
+                                  title="Pilih semua hybrid"
+                                >
+                                  Reset
+                                </button>
+                              )}
                             </div>
                             <button
+                              ref={hybridFilterBtnRef}
                               type="button"
-                              disabled={isSavingRow || !selectedPartnerId}
-                              onClick={() => handleSaveSingleHybridWeekly(item)}
-                              className={`h-9 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0 ${
-                                dirty
-                                  ? "bg-primary text-white shadow-sm hover:bg-primary/90"
-                                  : item.savedCell
-                                    ? "bg-[#f4f2ff] text-primary border border-[#dce2ff] hover:bg-[#e7e4ff]"
-                                    : "bg-emerald-600 text-white hover:bg-emerald-700"
-                              } disabled:opacity-50 disabled:cursor-not-allowed`}
+                              aria-label="Filter Hybrid"
+                              aria-expanded={isHybridFilterOpen}
+                              onClick={openOrToggleHybridFilter}
+                              className={`w-full max-w-[112px] h-6 mt-1 px-1.5 rounded-md border text-[10px] font-semibold normal-case tracking-normal flex items-center justify-between gap-1 cursor-pointer transition-colors ${
+                                !isAllHybridsSelected
+                                  ? "bg-[#eef2ff] border-primary text-primary"
+                                  : "bg-white border-[#dce2ff] text-[#181a2c] hover:border-primary"
+                              }`}
                             >
-                              <span className="material-symbols-outlined text-[14px]">
-                                {isSavingRow ? "sync" : "save"}
+                              <span className="truncate">
+                                {isAllHybridsSelected
+                                  ? `Semua (${allCropHybridKeys.length})`
+                                  : `${effectiveSelectedSet.size} / ${allCropHybridKeys.length}`}
                               </span>
-                              <span>{isSavingRow ? "..." : "Simpan"}</span>
+                              <span className="material-symbols-outlined text-[13px] shrink-0">
+                                {isHybridFilterOpen ? "expand_less" : "expand_more"}
+                              </span>
                             </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="px-3 py-2.5 text-right border-r border-[#e6e7f7] whitespace-nowrap"
+                          >
+                            Opening Inv
+                          </th>
+                          {WEEK_KEYS.map((wk) => {
+                            const isActiveWk = activeInputWeekKey === wk;
+                            return (
+                              <th
+                                key={wk}
+                                colSpan={2}
+                                className={`px-2 py-1.5 text-center border-r border-[#e6e7f7] whitespace-nowrap ${
+                                  isActiveWk ? "bg-[#eef2ff] text-primary" : ""
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectWeekKey?.(wk)}
+                                  className="inline-flex items-center gap-1 font-bold uppercase cursor-pointer hover:text-primary"
+                                >
+                                  <span>{wk.toUpperCase()}</span>
+                                  {isActiveWk && (
+                                    <span className="size-1.5 rounded-full bg-primary" />
+                                  )}
+                                </button>
+                              </th>
+                            );
+                          })}
+                          <th
+                            rowSpan={2}
+                            className="px-3 py-2.5 text-right border-r border-[#e6e7f7] whitespace-nowrap"
+                          >
+                            End Inv
+                          </th>
+                          <th
+                            rowSpan={2}
+                            className="px-2.5 py-2.5 text-center whitespace-nowrap"
+                          >
+                            Aksi
+                          </th>
+                        </tr>
+                        <tr className="bg-[#f8f9ff] border-b border-[#e6e7f7] text-[9.5px] font-bold uppercase tracking-wider">
+                          {WEEK_KEYS.map((wk) => {
+                            const isActiveWk = activeInputWeekKey === wk;
+                            return (
+                              <React.Fragment key={`${wk}-sub`}>
+                                <th
+                                  className={`px-1.5 py-1.5 text-center text-[#154be2] border-r border-[#eceefe] ${
+                                    isActiveWk ? "bg-[#eef2ff]" : ""
+                                  }`}
+                                >
+                                  In
+                                </th>
+                                <th
+                                  className={`px-1.5 py-1.5 text-center text-emerald-700 border-r border-[#e6e7f7] ${
+                                    isActiveWk ? "bg-[#eef2ff]" : ""
+                                  }`}
+                                >
+                                  POG
+                                </th>
+                              </React.Fragment>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#eceefe]">
+                        {(() => {
+                          let footerOpening = 0;
+                          let footerEndInv = 0;
+                          const footerWeekTotals: Record<WeekKey, { in: number; pog: number }> = {
+                            w1: { in: 0, pog: 0 },
+                            w2: { in: 0, pog: 0 },
+                            w3: { in: 0, pog: 0 },
+                            w4: { in: 0, pog: 0 },
+                          };
+
+                          const rows = filteredCropHybridsList.map((item) => {
+                            const rowDrafts = weeklyDrafts[item.hybridKey] || {};
+                            const wm = item.summary?.weeklyMonth;
+                            const dirtyWeeks = getDirtyWeeksForItem(item);
+                            const dirty = dirtyWeeks.length > 0;
+                            const isSavingRow =
+                              savingHybridKey === item.hybridKey || (isSavingAllWeekly && dirty);
+                            const rec = item.summary?.reconciliation;
+                            const isHighlighted = highlightedHybridKey === item.hybridKey;
+                            const wasJustSaved = rowSavedFlashKey === item.hybridKey && !dirty;
+
+                            let totalMonthInKg = 0;
+                            let totalMonthPogKg = 0;
+                            let runningMonthStock = item.openingKg;
+
+                            const weekCells = WEEK_KEYS.map((wk) => {
+                              const savedCell = wm?.[wk];
+                              const draft = rowDrafts[wk];
+                              const inStr =
+                                draft !== undefined
+                                  ? draft.inStr
+                                  : savedCell
+                                    ? String(savedCell.in ?? 0)
+                                    : "";
+                              const pogStr =
+                                draft !== undefined
+                                  ? draft.pogStr
+                                  : savedCell
+                                    ? String(savedCell.pog ?? 0)
+                                    : "";
+                              const inNum = inStr === "" ? 0 : Math.max(0, Number(inStr) || 0);
+                              const pogNum = pogStr === "" ? 0 : Math.max(0, Number(pogStr) || 0);
+                              totalMonthInKg = Number((totalMonthInKg + inNum).toFixed(4));
+                              totalMonthPogKg = Number((totalMonthPogKg + pogNum).toFixed(4));
+                              runningMonthStock = Math.max(
+                                0,
+                                Number((runningMonthStock + inNum - pogNum).toFixed(4)),
+                              );
+                              footerWeekTotals[wk].in = Number(
+                                (footerWeekTotals[wk].in + inNum).toFixed(4),
+                              );
+                              footerWeekTotals[wk].pog = Number(
+                                (footerWeekTotals[wk].pog + pogNum).toFixed(4),
+                              );
+                              const savedInStr = savedCell ? String(savedCell.in ?? 0) : "";
+                              const savedPogStr = savedCell ? String(savedCell.pog ?? 0) : "";
+                              return {
+                                wk,
+                                savedCell,
+                                inStr,
+                                pogStr,
+                                isInDirty: draft !== undefined && draft.inStr !== savedInStr,
+                                isPogDirty: draft !== undefined && draft.pogStr !== savedPogStr,
+                              };
+                            });
+
+                            const totalMonthStockKg = runningMonthStock;
+                            footerOpening = Number((footerOpening + item.openingKg).toFixed(4));
+                            footerEndInv = Number((footerEndInv + totalMonthStockKg).toFixed(4));
+
+                            const rowBgClass = isHighlighted
+                              ? "bg-amber-50"
+                              : dirty
+                                ? "bg-[#f6f8ff]"
+                                : rec?.status === "mismatch"
+                                  ? "bg-rose-50/50"
+                                  : "bg-white hover:bg-[#fbfaff]";
+
+                            const stickyBgClass = isHighlighted
+                              ? "bg-amber-50"
+                              : dirty
+                                ? "bg-[#f6f8ff]"
+                                : rec?.status === "mismatch"
+                                  ? "bg-rose-50"
+                                  : "bg-white";
+
+                            return (
+                              <tr
+                                key={`${item.cropType}-${item.hybridKey}`}
+                                ref={(el) => {
+                                  hybridCardRefs.current[item.hybridKey] = el;
+                                }}
+                                className={`transition-colors ${rowBgClass}`}
+                              >
+                                <td
+                                  className={`sticky left-0 z-10 px-2.5 py-2 border-r border-[#e6e7f7] align-middle w-[125px] min-w-[118px] max-w-[132px] ${stickyBgClass}`}
+                                >
+                                  <div className="flex flex-col gap-0.5 max-w-[112px]">
+                                    <span className="font-bold text-[11px] text-[#181a2c] leading-tight whitespace-normal break-words">
+                                      {item.hybridName}
+                                    </span>
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      {dirty && (
+                                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                          Belum Disimpan
+                                        </span>
+                                      )}
+                                      {wasJustSaved && (
+                                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                          Tersimpan ✓
+                                        </span>
+                                      )}
+                                      {rec && rec.status !== "unreported" && (
+                                        <span
+                                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                                            rec.status === "reconciled"
+                                              ? "bg-emerald-100 text-emerald-800"
+                                              : rec.status === "mismatch"
+                                                ? "bg-rose-100 text-rose-800"
+                                                : "bg-blue-100 text-blue-800"
+                                          }`}
+                                        >
+                                          {rec.status === "reconciled"
+                                            ? "Cocok"
+                                            : rec.status === "mismatch"
+                                              ? `Selisih In ${rec.selisihInKg >= 0 ? "+" : ""}${fmtKg(rec.selisihInKg)} / POG ${rec.selisihPogKg >= 0 ? "+" : ""}${fmtKg(rec.selisihPogKg)}`
+                                              : "Open"}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+
+                                <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-xs text-[#434655] border-r border-[#e6e7f7] whitespace-nowrap align-middle">
+                                  {fmtKg(item.openingKg)} Kg
+                                </td>
+
+                                {weekCells.map((wc) => {
+                                  const isActiveWk = activeInputWeekKey === wc.wk;
+                                  return (
+                                    <React.Fragment key={`${item.hybridKey}-${wc.wk}`}>
+                                      <td
+                                        className={`px-1 py-2 border-r border-[#eceefe] align-middle ${
+                                          isActiveWk ? "bg-[#eef2ff]/45" : ""
+                                        }`}
+                                      >
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="any"
+                                          aria-label={`${item.hybridName} ${wc.wk.toUpperCase()} In`}
+                                          value={wc.inStr}
+                                          onChange={(e) =>
+                                            handleUpdateWeeklyDraft(
+                                              item.hybridKey,
+                                              wc.wk,
+                                              wc.savedCell,
+                                              "inStr",
+                                              e.target.value,
+                                            )
+                                          }
+                                          placeholder="0"
+                                          className={`w-[62px] h-8 px-1.5 text-right font-mono tabular-nums text-xs font-bold rounded-lg border outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                            wc.isInDirty
+                                              ? "bg-amber-50 border-amber-400 text-[#154be2]"
+                                              : "bg-white border-[#dce2ff] text-[#154be2] focus:border-primary"
+                                          }`}
+                                        />
+                                      </td>
+                                      <td
+                                        className={`px-1 py-2 border-r border-[#e6e7f7] align-middle ${
+                                          isActiveWk ? "bg-[#eef2ff]/45" : ""
+                                        }`}
+                                      >
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="any"
+                                          aria-label={`${item.hybridName} ${wc.wk.toUpperCase()} POG`}
+                                          value={wc.pogStr}
+                                          onChange={(e) =>
+                                            handleUpdateWeeklyDraft(
+                                              item.hybridKey,
+                                              wc.wk,
+                                              wc.savedCell,
+                                              "pogStr",
+                                              e.target.value,
+                                            )
+                                          }
+                                          placeholder="0"
+                                          className={`w-[62px] h-8 px-1.5 text-right font-mono tabular-nums text-xs font-bold rounded-lg border outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                            wc.isPogDirty
+                                              ? "bg-amber-50 border-amber-400 text-emerald-700"
+                                              : "bg-white border-emerald-200 text-emerald-700 focus:border-emerald-500"
+                                          }`}
+                                        />
+                                      </td>
+                                    </React.Fragment>
+                                  );
+                                })}
+
+                                <td className="px-3 py-2.5 text-right font-mono tabular-nums border-r border-[#e6e7f7] whitespace-nowrap align-middle">
+                                  <div className="font-extrabold text-xs text-[#181a2c]">
+                                    {fmtKg(totalMonthStockKg)} Kg
+                                  </div>
+                                  <div className="text-[9.5px] font-semibold mt-0.5">
+                                    <span className="text-[#154be2]">+{fmtKg(totalMonthInKg)}</span>
+                                    {" / "}
+                                    <span className="text-emerald-700">-{fmtKg(totalMonthPogKg)}</span>
+                                  </div>
+                                </td>
+
+                                <td className="px-2.5 py-2 text-center whitespace-nowrap align-middle">
+                                  <button
+                                    type="button"
+                                    disabled={isSavingRow || !selectedPartnerId}
+                                    onClick={() => handleSaveSingleHybridWeekly(item)}
+                                    className={`h-8 px-2.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                      dirty
+                                        ? "bg-primary text-white shadow-sm hover:bg-primary/90"
+                                        : wm
+                                          ? "bg-[#f4f2ff] text-primary border border-[#dce2ff] hover:bg-[#e7e4ff]"
+                                          : "bg-emerald-600 text-white hover:bg-emerald-700"
+                                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                                  >
+                                    <span className="material-symbols-outlined text-[13px]">
+                                      {isSavingRow ? "sync" : "save"}
+                                    </span>
+                                    <span>{isSavingRow ? "..." : "Simpan"}</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          });
+
+                          if (filteredCropHybridsList.length === 0) {
+                            return (
+                              <tr>
+                                <td
+                                  colSpan={12}
+                                  className="px-6 py-8 text-center text-xs text-[#8E94B7]"
+                                >
+                                  <div className="flex flex-col items-center gap-2">
+                                    <span>
+                                      {effectiveSelectedSet.size === 0
+                                        ? "Belum ada hybrid yang dipilih pada filter."
+                                        : "Tidak ada hybrid yang cocok dengan filter / pencarian saat ini."}
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      {!isAllHybridsSelected && (
+                                        <button
+                                          type="button"
+                                          onClick={handleSelectAllHybrids}
+                                          className="px-3 py-1.5 rounded-lg bg-[#f4f2ff] text-primary font-bold text-[11px] hover:bg-[#e7e4ff] cursor-pointer"
+                                        >
+                                          Pilih Semua
+                                        </button>
+                                      )}
+                                      {weeklyHybridSearch && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setWeeklyHybridSearch("")}
+                                          className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-bold text-[11px] hover:bg-slate-200 cursor-pointer"
+                                        >
+                                          Hapus Pencarian
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          }
+
+                          return (
+                            <>
+                              {rows}
+                              <tr className="bg-[#f8f9ff] border-t-2 border-[#dce2ff] font-bold text-xs">
+                                <td className="sticky left-0 z-10 bg-[#f8f9ff] px-2.5 py-2 text-[#181a2c] border-r border-[#e6e7f7] w-[125px] min-w-[118px] max-w-[132px] whitespace-normal leading-tight">
+                                  Total ({filteredCropHybridsList.length})
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#434655] border-r border-[#e6e7f7] whitespace-nowrap">
+                                  {fmtKg(footerOpening)} Kg
+                                </td>
+                                {WEEK_KEYS.map((wk) => (
+                                  <React.Fragment key={`total-${wk}`}>
+                                    <td className="px-2 py-2.5 text-right font-mono tabular-nums text-[#154be2] border-r border-[#eceefe] whitespace-nowrap">
+                                      +{fmtKg(footerWeekTotals[wk].in)}
+                                    </td>
+                                    <td className="px-2 py-2.5 text-right font-mono tabular-nums text-emerald-700 border-r border-[#e6e7f7] whitespace-nowrap">
+                                      -{fmtKg(footerWeekTotals[wk].pog)}
+                                    </td>
+                                  </React.Fragment>
+                                ))}
+                                <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#181a2c] border-r border-[#e6e7f7] whitespace-nowrap">
+                                  {fmtKg(footerEndInv)} Kg
+                                </td>
+                                <td className="px-2.5 py-2.5 text-center text-[10px] text-[#8E94B7]">
+                                  —
+                                </td>
+                              </tr>
+                            </>
+                          );
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
+
+              {isHybridFilterOpen &&
+                typeof document !== "undefined" &&
+                createPortal(
+                  <div
+                    ref={hybridFilterMenuRef}
+                    style={{
+                      top: `${hybridFilterPos.top}px`,
+                      left: `${hybridFilterPos.left}px`,
+                    }}
+                    className="fixed z-[140] w-[248px] bg-white rounded-2xl border border-[#dce2ff] shadow-[0_16px_40px_rgba(24,26,44,0.18)] p-2.5 space-y-2 animate-in fade-in zoom-in-95 duration-150"
+                  >
+                    <div className="relative">
+                      <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8E94B7] text-[15px]">
+                        search
+                      </span>
+                      <input
+                        type="text"
+                        value={hybridFilterQuery}
+                        onChange={(e) => setHybridFilterQuery(e.target.value)}
+                        placeholder="Cari hybrid..."
+                        className="w-full h-8 bg-[#fbf8ff] border border-[#e6e7f7] rounded-lg pl-8 pr-2.5 text-[11px] font-semibold text-[#181a2c] outline-none focus:border-primary"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllHybrids}
+                        className={`h-7 rounded-lg text-[10px] font-bold transition-colors cursor-pointer border ${
+                          isAllHybridsSelected
+                            ? "bg-primary text-white border-primary"
+                            : "bg-[#f4f2ff] text-primary border-[#dce2ff] hover:bg-[#e7e4ff]"
+                        }`}
+                      >
+                        Pilih Semua
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleUnselectAllHybrids}
+                        className={`h-7 rounded-lg text-[10px] font-bold transition-colors cursor-pointer border ${
+                          effectiveSelectedSet.size === 0
+                            ? "bg-rose-600 text-white border-rose-600"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        Unselect All
+                      </button>
+                    </div>
+
+                    <div className="max-h-[200px] overflow-y-auto custom-scrollbar divide-y divide-[#f3f4fb]">
+                      {cropHybridsList
+                        .filter(
+                          (it) =>
+                            !hybridFilterQuery.trim() ||
+                            it.hybridName
+                              .toLowerCase()
+                              .includes(hybridFilterQuery.trim().toLowerCase()),
+                        )
+                        .map((it) => {
+                          const checked = effectiveSelectedSet.has(it.hybridKey);
+                          return (
+                            <label
+                              key={it.hybridKey}
+                              className="flex items-center gap-2 px-1.5 py-1.5 hover:bg-[#f8f9ff] rounded-lg cursor-pointer select-none"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => handleToggleHybridSelection(it.hybridKey)}
+                                className="size-3.5 rounded accent-primary cursor-pointer shrink-0"
+                              />
+                              <span className="text-[11px] font-semibold text-[#181a2c] leading-tight break-words">
+                                {it.hybridName}
+                              </span>
+                            </label>
+                          );
+                        })}
+                    </div>
+
+                    <div className="pt-1.5 border-t border-[#eceefe] flex items-center justify-between">
+                      <span className="text-[10px] font-semibold text-[#635b6e]">
+                        {effectiveSelectedSet.size} / {allCropHybridKeys.length} dipilih
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsHybridFilterOpen(false)}
+                        className="px-2.5 py-1 rounded-lg bg-[#f4f2ff] hover:bg-[#e7e4ff] text-primary text-[10px] font-bold cursor-pointer"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                  </div>,
+                  document.body,
+                )}
 
               {/* Bottom Batch Save Button (if multiple rows edited) */}
               {dirtyCropItems.length > 1 && (

@@ -1816,15 +1816,32 @@ const Dashboard = ({
       if (channelsRefreshKey === 0 || isAuthReady || isAuthorizedFirebase) {
         if (kiosks.length > 0) {
           if (isBusinessAnalyst) {
-            setSelectedKiosk("Not Applicable for Business Analyst");
+            setSelectedKiosk((prev) =>
+              !prev ||
+              prev === "Loading Kiosk..." ||
+              prev === "No Channel Assigned"
+                ? "Not Applicable for Business Analyst"
+                : prev,
+            );
           } else {
             const myKiosksData = kiosks.filter((k) =>
               k.pic_employee_id && teamMemberIds.size > 0
                 ? teamMemberIds.has(String(k.pic_employee_id))
                 : matchNames(k.pic, userData.name),
             );
-            if (myKiosksData.length > 0) setSelectedKiosk(myKiosksData[0].name);
-            else {
+            if (myKiosksData.length > 0) {
+              setSelectedKiosk((prev) => {
+                const stillValid =
+                  prev &&
+                  prev !== "Loading Kiosk..." &&
+                  prev !== "No Channel Assigned" &&
+                  prev !== "Not Applicable for Business Analyst" &&
+                  myKiosksData.some(
+                    (k) => cleanForMatch(k.name) === cleanForMatch(prev),
+                  );
+                return stillValid ? prev : myKiosksData[0].name;
+              });
+            } else {
               setSelectedKiosk("No Channel Assigned");
             }
           }
@@ -3468,7 +3485,14 @@ const Dashboard = ({
         setSelectedKiosk(myKiosks[0].name);
       }
     } else if (isBusinessAnalyst && kiosks.length > 0) {
-      setSelectedKiosk(kiosks[0].name);
+      if (
+        selectedKiosk === "Loading Kiosk..." ||
+        selectedKiosk === "No Channel Assigned" ||
+        selectedKiosk === "Not Applicable for Business Analyst" ||
+        !kiosks.some((k) => cleanForMatch(k.name) === cleanForMatch(selectedKiosk))
+      ) {
+        setSelectedKiosk(kiosks[0].name);
+      }
     } else {
       setSelectedKiosk(
         isBusinessAnalyst

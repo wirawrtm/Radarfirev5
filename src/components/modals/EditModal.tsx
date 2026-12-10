@@ -55,8 +55,7 @@ export const EditModal: React.FC<EditModalProps> = ({
   const [targetMonthKey, setTargetMonthKey] = useState<FiscalMonthKey>(
     initialMonthKey || defaultResolved.monthKey,
   );
-  const [stockIn, setStockIn] = useState("");
-  const [stockOut, setStockOut] = useState("");
+  const [finalStockInput, setFinalStockInput] = useState("");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -67,18 +66,14 @@ export const EditModal: React.FC<EditModalProps> = ({
 
   useEffect(() => {
     if (!item) {
-      setStockIn("");
-      setStockOut("");
+      setFinalStockInput("");
       return;
     }
     if (item[`has_${targetMonthKey}`] || item[`edited_${targetMonthKey}`]) {
-      const curIn = safeParseFloat(item[`in_${targetMonthKey}`]);
-      const curOut = safeParseFloat(item[`pog_${targetMonthKey}`]);
-      setStockIn(curIn > 0 ? String(curIn) : "");
-      setStockOut(curOut > 0 ? String(curOut) : "");
+      const curStock = safeParseFloat(item[targetMonthKey]);
+      setFinalStockInput(String(curStock));
     } else {
-      setStockIn("");
-      setStockOut("");
+      setFinalStockInput("");
     }
   }, [item, targetMonthKey]);
 
@@ -109,26 +104,31 @@ export const EditModal: React.FC<EditModalProps> = ({
 
   const { prevLabel, monthOpeningStock } = priorStockInfo;
 
-  const isInvalidIn =
-    stockIn.trim() !== "" && (isNaN(Number(stockIn)) || Number(stockIn) < 0);
-  const isInvalidOut =
-    stockOut.trim() !== "" && (isNaN(Number(stockOut)) || Number(stockOut) < 0);
+  const trimmedInput = finalStockInput.trim();
+  const isEmptyInput = trimmedInput === "";
+  const parsedInput = Number(finalStockInput);
+  const isInvalidFinalStock =
+    !isEmptyInput && (isNaN(parsedInput) || parsedInput < 0);
 
-  const stockInNum =
-    stockIn.trim() === "" || isInvalidIn ? 0 : Number(stockIn) || 0;
-  const stockOutNum =
-    stockOut.trim() === "" || isInvalidOut ? 0 : Number(stockOut) || 0;
+  const finalStockNum =
+    isEmptyInput || isInvalidFinalStock
+      ? monthOpeningStock
+      : Number(Math.max(0, parsedInput).toFixed(4));
 
-  const rawTotalStock = monthOpeningStock + stockInNum - stockOutNum;
-  const isDeficit = rawTotalStock < 0;
+  const diffFromOpening = Number((finalStockNum - monthOpeningStock).toFixed(4));
+  const stockInNum = diffFromOpening > 0 ? diffFromOpening : 0;
+  const stockOutNum = diffFromOpening < 0 ? Math.abs(diffFromOpening) : 0;
+
   const calculatedIdle = Number((monthOpeningStock - stockOutNum).toFixed(4));
   const calculatedTotalStock = computeCellEndingStock(
     { in: stockInNum, idle: calculatedIdle, pog: stockOutNum },
     monthOpeningStock,
   );
 
+  const canSave = !isSaving && !isEmptyInput && !isInvalidFinalStock;
+
   const handleSaveClick = () => {
-    if (isSaving || isInvalidIn || isInvalidOut || isDeficit) return;
+    if (!canSave) return;
 
     onSave(item.id, String(calculatedTotalStock), {
       _targetMonthKey: targetMonthKey,
@@ -157,7 +157,7 @@ export const EditModal: React.FC<EditModalProps> = ({
               CLOSING {targetMonthKey.toUpperCase()} · PER LOT
             </span>
             <p className="text-[10px] text-[#8E94B7] font-semibold mt-0.5">
-              Input stok akhir bulan per nomor lot
+              Input stock terakhir akhir bulan per nomor lot
             </p>
           </div>
         </div>
@@ -166,7 +166,7 @@ export const EditModal: React.FC<EditModalProps> = ({
           Edit Stok Lot Akhir Bulan
         </h2>
         <p className="text-[10px] text-[#8E94B7] font-semibold uppercase tracking-wider mb-4">
-          Total Stock In &amp; POG bulan {targetMonthKey.toUpperCase()} pada lot ini
+          Masukkan stock terakhir bulan {targetMonthKey.toUpperCase()} pada lot ini
         </p>
 
         <div className="space-y-4 mb-6">
@@ -228,93 +228,75 @@ export const EditModal: React.FC<EditModalProps> = ({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
-                Stock In Bulan (Kg)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={stockIn}
-                onChange={(e) => setStockIn(e.target.value)}
-                placeholder="0"
-                className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-4 font-bold text-xs text-[#111] outline-none focus:border-primary transition-all"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
-                POG / Out Bulan (Kg)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={stockOut}
-                onChange={(e) => setStockOut(e.target.value)}
-                placeholder="0"
-                className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-4 font-bold text-xs text-[#111] outline-none focus:border-primary transition-all"
-                autoFocus
-              />
-            </div>
+          <div className="space-y-1.5">
+            <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
+              Stock Terakhir {targetMonthKey.toUpperCase()} (Kg)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={finalStockInput}
+              onChange={(e) => setFinalStockInput(e.target.value)}
+              placeholder={`Contoh: ${monthOpeningStock}`}
+              className="w-full h-12 bg-[#fbf8ff] border border-[#dce2ff] rounded-xl px-4 font-bold font-mono text-sm text-[#181a2c] outline-none focus:border-primary transition-all"
+              autoFocus
+            />
+            {isInvalidFinalStock && (
+              <p className="text-[10px] font-bold text-red-600 ml-1">
+                Stock terakhir tidak boleh bernilai negatif.
+              </p>
+            )}
           </div>
 
-          <div
-            className={`p-3.5 rounded-2xl border space-y-2.5 ${
-              isDeficit
-                ? "bg-red-50 border-red-200"
-                : "bg-[#f4f2ff] border-[#dce2ff]"
-            }`}
-          >
+          <div className="p-3.5 rounded-2xl border bg-[#f4f2ff] border-[#dce2ff] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <span className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider block">
-                  Idle Bulan ({targetMonthKey.toUpperCase()})
+                  Kalkulasi Otomatis ({targetMonthKey.toUpperCase()})
                 </span>
                 <span className="text-[10px] font-medium text-[#635b6e] block mt-0.5">
-                  Awal {monthOpeningStock} − POG {stockOutNum} Kg
+                  {isEmptyInput
+                    ? "Masukkan jumlah stock terakhir"
+                    : diffFromOpening > 0
+                      ? `Bertambah +${stockInNum} Kg dari awal ${monthOpeningStock} Kg`
+                      : diffFromOpening < 0
+                        ? `Berkurang ${stockOutNum} Kg (POG) dari awal ${monthOpeningStock} Kg`
+                        : `Tetap (${monthOpeningStock} Kg)`}
                 </span>
               </div>
-              <span
-                className={`text-sm font-extrabold shrink-0 ${
-                  calculatedIdle > 0
-                    ? "text-amber-700"
-                    : calculatedIdle < 0
-                      ? "text-rose-600"
-                      : "text-slate-500"
-                }`}
-              >
-                {calculatedIdle} Kg
+              <span className="text-base font-extrabold text-primary shrink-0 font-mono tabular-nums">
+                {isEmptyInput ? "—" : `${calculatedTotalStock} Kg`}
               </span>
             </div>
 
             <div className="h-px bg-[#dce2ff]" />
 
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider block">
-                  Real Stock ({targetMonthKey.toUpperCase()})
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="bg-white/80 rounded-xl px-2 py-1.5 border border-[#e6e7f7]">
+                <span className="block text-[9px] font-bold text-[#8E94B7] uppercase">
+                  Stock In
                 </span>
-                <span className="text-[10px] font-medium text-[#635b6e] block mt-0.5">
-                  {calculatedIdle < 0
-                    ? `Stock In ${stockInNum} + Idle (${calculatedIdle}) Kg`
-                    : `Stock In ${stockInNum} + Idle ${calculatedIdle} Kg`}
+                <span className="text-xs font-extrabold font-mono tabular-nums text-[#154be2]">
+                  {isEmptyInput ? "—" : `+${stockInNum}`}
                 </span>
-                {isDeficit && (
-                  <span className="text-[10px] font-bold text-red-600 block mt-0.5">
-                    POG melebihi stok ({monthOpeningStock + stockInNum} Kg)
-                  </span>
-                )}
               </div>
-              <span
-                className={`text-base font-extrabold shrink-0 ${
-                  isDeficit ? "text-red-600" : "text-primary"
-                }`}
-              >
-                {calculatedTotalStock} Kg
-              </span>
+              <div className="bg-white/80 rounded-xl px-2 py-1.5 border border-[#e6e7f7]">
+                <span className="block text-[9px] font-bold text-[#8E94B7] uppercase">
+                  POG / Out
+                </span>
+                <span className="text-xs font-extrabold font-mono tabular-nums text-emerald-700">
+                  {isEmptyInput ? "—" : `${stockOutNum}`}
+                </span>
+              </div>
+              <div className="bg-white/80 rounded-xl px-2 py-1.5 border border-[#e6e7f7]">
+                <span className="block text-[9px] font-bold text-[#8E94B7] uppercase">
+                  Idle
+                </span>
+                <span className="text-xs font-extrabold font-mono tabular-nums text-amber-700">
+                  {isEmptyInput ? "—" : `${calculatedIdle}`}
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -328,9 +310,9 @@ export const EditModal: React.FC<EditModalProps> = ({
           </button>
           <button
             onClick={handleSaveClick}
-            disabled={isSaving || isInvalidIn || isInvalidOut || isDeficit}
+            disabled={!canSave}
             className={`flex-[2] py-3 rounded-full font-semibold text-xs uppercase tracking-wider transition-all ${
-              isSaving || isInvalidIn || isInvalidOut || isDeficit
+              !canSave
                 ? "bg-[#e0e0fa] text-[#8E94B7] cursor-not-allowed"
                 : "bg-gradient-to-r from-primary to-cyan-400 text-white shadow-[0_4px_12px_rgba(21,75,226,0.25)] active:scale-[0.98] cursor-pointer"
             }`}

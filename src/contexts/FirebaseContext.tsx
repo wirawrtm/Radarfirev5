@@ -1075,11 +1075,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
         if (idx >= 0) prevReports[idx] = result.reportDoc;
         else prevReports.push(result.reportDoc);
-        return {
+        const nextDataset: NormalizedDataset = {
           ...base,
           hybrids: nextHybrids,
           weekly_partner_reports: prevReports,
         };
+        firestoreDatasetRef.current = nextDataset;
+        return nextDataset;
       });
 
       return result.reportDoc;
