@@ -1328,13 +1328,34 @@ export default function HomeTab({
                     const isHighlighted = highlightedHybridKey === item.hybridKey;
                     const wasJustSaved = rowSavedFlashKey === item.hybridKey && !dirty;
 
+                    let totalMonthInKg = 0;
+                    let totalMonthPogKg = 0;
+                    let runningMonthStock = item.openingKg;
+                    WEEK_KEYS.forEach((wk) => {
+                      const wkIn =
+                        wk === activeInputWeekKey
+                          ? inputInNum
+                          : Math.max(0, safeParseFloat(wm?.[wk]?.in));
+                      const wkPog =
+                        wk === activeInputWeekKey
+                          ? inputPogNum
+                          : Math.max(0, safeParseFloat(wm?.[wk]?.pog));
+                      totalMonthInKg = Number((totalMonthInKg + wkIn).toFixed(4));
+                      totalMonthPogKg = Number((totalMonthPogKg + wkPog).toFixed(4));
+                      runningMonthStock = Math.max(
+                        0,
+                        Number((runningMonthStock + wkIn - wkPog).toFixed(4)),
+                      );
+                    });
+                    const totalMonthStockKg = runningMonthStock;
+
                     return (
                       <div
                         key={`${item.cropType}-${item.hybridKey}`}
                         ref={(el) => {
                           hybridCardRefs.current[item.hybridKey] = el;
                         }}
-                        className={`rounded-[22px] border p-4 transition-all space-y-3 ${
+                        className={`rounded-[22px] border p-3.5 transition-all space-y-2.5 ${
                           isHighlighted
                             ? "bg-amber-50/70 border-amber-400 shadow-[0_10px_28px_rgba(245,158,11,0.16)]"
                             : dirty
@@ -1432,10 +1453,39 @@ export default function HomeTab({
                           })}
                         </div>
 
-                        {/* Inline Stock In & POG Input Row for Active Week */}
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end pt-1">
-                          <div className="sm:col-span-4 space-y-1">
-                            <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider block">
+                        {/* Single-Row Total Summary + Active Week Inputs + Save */}
+                        <div className="grid grid-cols-2 sm:flex sm:flex-nowrap sm:items-end gap-2 pt-0.5">
+                          {/* Total Stock, Total In, & Total POG Summary */}
+                          <div className="col-span-2 sm:w-auto sm:shrink-0 grid grid-cols-3 divide-x divide-[#e6e7f7] rounded-xl bg-[#f8f9ff] border border-[#e6e7f7] h-9 items-center text-center">
+                            <div className="px-2 sm:px-2.5 flex flex-col justify-center min-w-[66px]">
+                              <span className="block text-[8.5px] leading-none font-bold uppercase tracking-tight text-[#8E94B7] whitespace-nowrap">
+                                Total Stock
+                              </span>
+                              <span className="text-[11px] leading-none font-extrabold font-mono tabular-nums text-[#181a2c] mt-0.5 whitespace-nowrap">
+                                {fmtKg(totalMonthStockKg)} Kg
+                              </span>
+                            </div>
+                            <div className="px-2 sm:px-2.5 flex flex-col justify-center min-w-[66px]">
+                              <span className="block text-[8.5px] leading-none font-bold uppercase tracking-tight text-[#8E94B7] whitespace-nowrap">
+                                Total In
+                              </span>
+                              <span className="text-[11px] leading-none font-extrabold font-mono tabular-nums text-[#154be2] mt-0.5 whitespace-nowrap">
+                                +{fmtKg(totalMonthInKg)} Kg
+                              </span>
+                            </div>
+                            <div className="px-2 sm:px-2.5 flex flex-col justify-center min-w-[66px]">
+                              <span className="block text-[8.5px] leading-none font-bold uppercase tracking-tight text-[#8E94B7] whitespace-nowrap">
+                                Total POG
+                              </span>
+                              <span className="text-[11px] leading-none font-extrabold font-mono tabular-nums text-emerald-700 mt-0.5 whitespace-nowrap">
+                                -{fmtKg(totalMonthPogKg)} Kg
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Stock In Wx */}
+                          <div className="sm:flex-1 sm:min-w-[82px] space-y-1">
+                            <label className="text-[9.5px] leading-none text-[#8E94B7] font-bold uppercase tracking-wider block truncate">
                               Stock In {activeInputWeekKey.toUpperCase()} (Kg)
                             </label>
                             <input
@@ -1452,12 +1502,14 @@ export default function HomeTab({
                                 )
                               }
                               placeholder="0"
-                              className="w-full h-10 bg-white border border-[#dce2ff] rounded-xl px-3 font-bold font-mono text-xs text-[#154be2] outline-none focus:border-primary"
+                              className="w-full h-9 bg-white border border-[#dce2ff] rounded-xl px-2.5 font-bold font-mono text-xs text-[#154be2] outline-none focus:border-primary"
                             />
                           </div>
-                          <div className="sm:col-span-4 space-y-1">
-                            <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider block">
-                              POG / Keluar {activeInputWeekKey.toUpperCase()} (Kg)
+
+                          {/* POG Wx */}
+                          <div className="sm:flex-1 sm:min-w-[82px] space-y-1">
+                            <label className="text-[9.5px] leading-none text-[#8E94B7] font-bold uppercase tracking-wider block truncate">
+                              POG {activeInputWeekKey.toUpperCase()} (Kg)
                             </label>
                             <input
                               type="number"
@@ -1473,15 +1525,17 @@ export default function HomeTab({
                                 )
                               }
                               placeholder="0"
-                              className="w-full h-10 bg-white border border-emerald-200 rounded-xl px-3 font-bold font-mono text-xs text-emerald-700 outline-none focus:border-emerald-500"
+                              className="w-full h-9 bg-white border border-emerald-200 rounded-xl px-2.5 font-bold font-mono text-xs text-emerald-700 outline-none focus:border-emerald-500"
                             />
                           </div>
-                          <div className="sm:col-span-4 flex items-center gap-2">
-                            <div className="flex-1 bg-[#fbfaff] border border-[#eceefe] rounded-xl px-2.5 py-1.5 text-[10px] font-mono tabular-nums">
-                              <span className="block text-[#8E94B7] font-sans font-bold uppercase text-[9px]">
+
+                          {/* Awal -> Akhir & Save */}
+                          <div className="col-span-2 flex items-center gap-2 sm:contents">
+                            <div className="flex-1 sm:flex-initial sm:shrink-0 h-9 bg-[#fbfaff] border border-[#eceefe] rounded-xl px-2.5 flex flex-col justify-center font-mono tabular-nums whitespace-nowrap">
+                              <span className="block text-[#8E94B7] font-sans font-bold uppercase text-[8.5px] leading-none">
                                 Awal → Akhir {activeInputWeekKey.toUpperCase()}
                               </span>
-                              <span className="font-bold text-[#181a2c]">
+                              <span className="text-[10.5px] leading-none font-bold text-[#181a2c] mt-0.5">
                                 {fmtKg(item.priorEnding)} →{" "}
                                 <span className="text-primary">{fmtKg(estWeekEnding)} Kg</span>
                               </span>
@@ -1490,7 +1544,7 @@ export default function HomeTab({
                               type="button"
                               disabled={isSavingRow || !selectedPartnerId}
                               onClick={() => handleSaveSingleHybridWeekly(item)}
-                              className={`h-10 px-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0 ${
+                              className={`h-9 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0 ${
                                 dirty
                                   ? "bg-primary text-white shadow-sm hover:bg-primary/90"
                                   : item.savedCell
@@ -1498,7 +1552,7 @@ export default function HomeTab({
                                     : "bg-emerald-600 text-white hover:bg-emerald-700"
                               } disabled:opacity-50 disabled:cursor-not-allowed`}
                             >
-                              <span className="material-symbols-outlined text-[15px]">
+                              <span className="material-symbols-outlined text-[14px]">
                                 {isSavingRow ? "sync" : "save"}
                               </span>
                               <span>{isSavingRow ? "..." : "Simpan"}</span>
