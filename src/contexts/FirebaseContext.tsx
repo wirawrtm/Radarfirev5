@@ -3,6 +3,7 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAILS,
+  clearFirestoreQuotaCooldown,
   FIRESTORE_RULES_ALERT_EVENT,
   isBootstrappedAdminEmail,
   isFirestorePermissionError,
@@ -13,6 +14,7 @@ import {
   testConnection,
   type FirestoreRulesAlertDetail,
 } from "../firebase";
+import { removeCachedDocs } from "../utils/firestoreLocalCache";
 import firebaseConfig from "../firebaseConfig";
 import firestoreRulesText from "../../firestore.rules?raw";
 import {
@@ -315,15 +317,6 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }
           }
 
-          let dataSyncedFromServer = false;
-          // Run connection check concurrently with data sync instead of blocking an extra round-trip
-          const connectionPromise = testConnection().then((connected) => {
-            if (!dataSyncedFromServer || connected) {
-              setIsFirestoreConnected(connected);
-            }
-            return connected;
-          });
-
           const bootstrapPromise =
             verifiedAdmin && (typeof navigator === "undefined" || navigator.onLine !== false)
               ? ensureUserBootstrap(verifiedAdmin).catch(() => {})
@@ -333,17 +326,17 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setFirestoreRulesAlert(null);
 
           const data = await fetchAllFirestoreData(verifiedAdmin, options);
-          void connectionPromise;
           setFirestoreReadError(null);
-          setIsFirestoreQuotaExceeded(false);
+          setIsFirestoreQuotaExceeded(Boolean(data.quotaExceeded));
           const resolvedMode = data.syncMode || "delta";
           setSyncMode(resolvedMode);
           setLastSyncAt(getLastSyncTimestampMs());
           if (resolvedMode === "delta" || resolvedMode === "full") {
-            dataSyncedFromServer = true;
             setIsFirestoreConnected(true);
             setNeedsRefresh(false);
             setRefreshReason(null);
+          } else if (data.quotaExceeded) {
+            setIsFirestoreConnected(true);
           }
           setFirestoreDataset(data.dataset);
           if (Object.keys(data.accessRules).length > 0) {
@@ -356,6 +349,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             errText.toLowerCase().includes("permission") ||
             errText.toLowerCase().includes("insufficient");
           const isQuotaExceeded = isFirestoreQuotaError(err);
+
+          if (isQuotaExceeded) {
+            setIsFirestoreConnected(true);
+          } else if (!isPermDenied) {
+            testConnection()
+              .then((connected) => setIsFirestoreConnected(connected))
+              .catch(() => setIsFirestoreConnected(false));
+          }
 
           if (!isPermDenied && !options?.forceFull) {
             const cached = await fetchAllFromCacheOnly(verifiedAdmin);
@@ -425,6 +426,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (colName: keyof NormalizedDataset, docIds: string[]) => {
       const idSet = new Set(docIds.map((id) => String(id || "").trim()).filter(Boolean));
       if (idSet.size === 0) return;
+      void removeCachedDocs(String(colName), Array.from(idSet));
       setFirestoreDataset((prev) => {
         if (!prev) return prev;
         const currentList = (prev[colName] || []) as any[];
@@ -891,13 +893,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return;
     }
 
-    if (syncMode === "cache") {
+    if (syncMode === "cache" && !isFirestoreQuotaExceeded) {
       setNeedsRefresh(true);
       setRefreshReason(
         "Data masih berasal dari cache offline — sinyal tersedia, klik Refresh untuk sinkronkan.",
       );
     }
-  }, [isOnline, syncMode, firestoreReadError, reloadFromFirestore]);
+  }, [isOnline, syncMode, firestoreReadError, isFirestoreQuotaExceeded, reloadFromFirestore]);
 
   useEffect(() => {
     if (!isAuthReady || !isOnline) return;
@@ -966,6 +968,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [isAuthReady, isOnline, lastSyncAt, isFirestoreQuotaExceeded]);
 
   const retryFirestoreSync = useCallback(() => {
+    clearFirestoreQuotaCooldown();
     setFirestoreRulesAlert(null);
     setListenerRetryTick((t) => t + 1);
   }, []);

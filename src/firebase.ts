@@ -9,8 +9,7 @@ import {
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   doc,
   getDocFromServer,
   type Firestore,
@@ -23,23 +22,24 @@ const customDatabaseId =
     ? firebaseConfig.firestoreDatabaseId
     : undefined;
 
+/**
+ * Use memoryLocalCache() in the Firestore SDK to prevent Firebase Web SDK v12
+ * IndexedDB / multi-tab lease corruption (INTERNAL ASSERTION FAILED ID: b815 / 90f9).
+ * Persistent offline & delta caching is handled cleanly by src/utils/firestoreLocalCache.ts.
+ */
 function createFirestoreClient(): Firestore {
   try {
     return customDatabaseId
       ? initializeFirestore(
           app,
           {
-            localCache: persistentLocalCache({
-              tabManager: persistentMultipleTabManager(),
-            }),
+            localCache: memoryLocalCache(),
             experimentalAutoDetectLongPolling: true,
           },
           customDatabaseId,
         )
       : initializeFirestore(app, {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-          }),
+          localCache: memoryLocalCache(),
           experimentalAutoDetectLongPolling: true,
         });
   } catch {
@@ -99,6 +99,21 @@ export interface FirestoreRulesAlertDetail {
   timestamp: number;
 }
 
+const QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
+let quotaCooldownUntilMs = 0;
+
+export function markFirestoreQuotaExceeded(): void {
+  quotaCooldownUntilMs = Date.now() + QUOTA_COOLDOWN_MS;
+}
+
+export function clearFirestoreQuotaCooldown(): void {
+  quotaCooldownUntilMs = 0;
+}
+
+export function isFirestoreQuotaCooldownActive(): boolean {
+  return quotaCooldownUntilMs > Date.now();
+}
+
 export function isFirestorePermissionError(error: unknown): boolean {
   const code = String((error as any)?.code || "").toLowerCase();
   const msg = String((error as any)?.message || error || "").toLowerCase();
@@ -144,7 +159,10 @@ export function handleFirestoreError(
   path: string | null,
 ): never {
   const message = error instanceof Error ? error.message : String(error);
-  if (isFirestorePermissionError(error)) {
+  const isQuota = isFirestoreQuotaError(error);
+  if (isQuota) {
+    markFirestoreQuotaExceeded();
+  } else if (isFirestorePermissionError(error)) {
     notifyFirestoreRulesAlert({
       operationType,
       path,
@@ -168,11 +186,22 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error("Firestore Error: ", JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  if (isQuota) {
+    console.warn("Firestore Quota Warning:", errInfo.path || operationType, message);
+  } else {
+    console.error("Firestore Error: ", JSON.stringify(errInfo));
+  }
+  const thrown = new Error(JSON.stringify(errInfo));
+  if (isQuota) {
+    (thrown as any).code = "resource-exhausted";
+  }
+  throw thrown;
 }
 
 async function probeFirestoreRestReachable(): Promise<boolean> {
+  if (isFirestoreQuotaCooldownActive()) {
+    return true;
+  }
   try {
     const dbId = firebaseConfig.firestoreDatabaseId || "(default)";
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/access_rules?pageSize=1`;
@@ -190,6 +219,9 @@ async function probeFirestoreRestReachable(): Promise<boolean> {
     const timer = setTimeout(() => controller?.abort(), 6000);
     try {
       const res = await fetch(url, { headers, signal: controller?.signal });
+      if (res.status === 429) {
+        markFirestoreQuotaExceeded();
+      }
       // 200 OK, 403 Permission Denied, or 429 Quota Exceeded confirms Firestore backend is reachable
       return res.ok || res.status === 403 || res.status === 429;
     } finally {
@@ -204,6 +236,9 @@ export async function testConnection(): Promise<boolean> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return false;
   }
+  if (isFirestoreQuotaCooldownActive()) {
+    return true;
+  }
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     await Promise.race([
@@ -215,6 +250,7 @@ export async function testConnection(): Promise<boolean> {
     return true;
   } catch (error) {
     if (isFirestoreQuotaError(error)) {
+      markFirestoreQuotaExceeded();
       return true;
     }
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();

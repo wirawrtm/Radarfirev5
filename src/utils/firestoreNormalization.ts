@@ -1847,6 +1847,7 @@ export interface PartnerHybridReconciliationResult {
   lotCount: number;
   selisihInKg: number;
   selisihPogKg: number;
+  selisihLotKg: number;
   isMatched: boolean;
   status: "unreported" | "open" | "mismatch" | "reconciled";
 }
@@ -1882,15 +1883,24 @@ export function computePartnerHybridReconciliation(params: {
     if (row?.[`has_${monthKey}`] || row?.[`edited_${monthKey}`] || row?.isNew) {
       lotInKg += safeParseFloat(row?.[`in_${monthKey}`]);
       lotPogKg += safeParseFloat(row?.[`pog_${monthKey}`]);
-      lotEndingKg += isDeleted ? 0 : safeParseFloat(row?.[monthKey]);
+      const monthVal =
+        row?.[monthKey] !== undefined && row?.[monthKey] !== ""
+          ? safeParseFloat(row?.[monthKey])
+          : safeParseFloat(row?.stock);
+      lotEndingKg += isDeleted ? 0 : monthVal;
     } else if (!isDeleted) {
       // Carryover stock from prior month contributes to ending stock if unchanged
+      let foundPrior = false;
       for (let i = targetIdx - 1; i >= 0; i--) {
         const pm = FISCAL_MONTH_COLS[i].key;
         if (row?.[`has_${pm}`]) {
           lotEndingKg += safeParseFloat(row[pm]);
+          foundPrior = true;
           break;
         }
+      }
+      if (!foundPrior && row?.stock !== undefined && row?.stock !== "") {
+        lotEndingKg += safeParseFloat(row.stock);
       }
     }
   });
@@ -1901,7 +1911,8 @@ export function computePartnerHybridReconciliation(params: {
 
   const selisihInKg = Number((weeklyInKg - lotInKg).toFixed(4));
   const selisihPogKg = Number((weeklyPogKg - lotPogKg).toFixed(4));
-  const isMatched = Math.abs(selisihInKg) <= 0.001 && Math.abs(selisihPogKg) <= 0.001;
+  const selisihLotKg = Number((weeklyEndingKg - lotEndingKg).toFixed(4));
+  const isMatched = Math.abs(selisihLotKg) <= 0.001;
 
   let status: PartnerHybridReconciliationResult["status"] = "unreported";
   if (hasWeeklyReport) {
@@ -1912,7 +1923,7 @@ export function computePartnerHybridReconciliation(params: {
     } else {
       status = "open";
     }
-  } else if (lotInKg > 0 || lotPogKg > 0) {
+  } else if (lotEndingKg > 0 || lotInKg > 0 || lotPogKg > 0) {
     status = "unreported";
   }
 
@@ -1927,6 +1938,7 @@ export function computePartnerHybridReconciliation(params: {
     lotCount: activeLots.length,
     selisihInKg,
     selisihPogKg,
+    selisihLotKg,
     isMatched,
     status,
   };

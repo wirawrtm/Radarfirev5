@@ -2547,7 +2547,7 @@ export default function WeeklyMonitoringTab({
                                               {rec.status === "reconciled"
                                                 ? "Reconciled"
                                                 : rec.status === "mismatch"
-                                                  ? `Selisih In ${rec.selisihInKg >= 0 ? "+" : ""}${rec.selisihInKg} / POG ${rec.selisihPogKg >= 0 ? "+" : ""}${rec.selisihPogKg}`
+                                                  ? `Selisih ${rec.selisihLotKg > 0 ? "+" : ""}${rec.selisihLotKg} Kg`
                                                   : rec.status === "open"
                                                     ? "Open"
                                                     : "Belum Mingguan"}
@@ -2682,7 +2682,7 @@ export default function WeeklyMonitoringTab({
                             {rec.status === "reconciled"
                               ? "Reconciled"
                               : rec.status === "mismatch"
-                                ? `Selisih In ${rec.selisihInKg >= 0 ? "+" : ""}${rec.selisihInKg} / POG ${rec.selisihPogKg >= 0 ? "+" : ""}${rec.selisihPogKg}`
+                                ? `Selisih ${rec.selisihLotKg > 0 ? "+" : ""}${rec.selisihLotKg} Kg`
                                 : rec.status === "open"
                                   ? "Open"
                                   : "Belum Mingguan"}

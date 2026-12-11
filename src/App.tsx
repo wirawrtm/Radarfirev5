@@ -8,13 +8,13 @@ import Dashboard from "./components/Dashboard";
 import { useFirebase } from "./contexts/FirebaseContext";
 import {
   clearLoginActivityThrottle,
-  fetchAllFirestoreData,
+  fetchEmployeesOnlyFirestore,
   getLocalDateKey,
   recordUserLoginActivity,
   touchUserLastActive,
 } from "./services/firestoreDb";
 import { hydrateDashboardFromNormalized } from "./utils/firestoreNormalization";
-import { isBootstrappedAdminEmail } from "./firebase";
+import { isBootstrappedAdminEmail, isFirestoreQuotaError } from "./firebase";
 
 const PUBLIC_VIEWER_SESSION = {
   name: "RADAR User",
@@ -334,11 +334,22 @@ export default function App() {
           : { emp: null, dbPassword: "" };
 
       if (!matched.emp || rawPass !== matched.dbPassword) {
-        const fsData = await fetchAllFirestoreData(firebaseUser, { forceFull: true });
-        activeDataset = fsData.dataset;
-        if (fsData.accessRules && Object.keys(fsData.accessRules).length > 0) {
-          activeRules = fsData.accessRules;
-        }
+        const freshEmployees = await fetchEmployeesOnlyFirestore(firebaseUser);
+        const mergedDataset = {
+          ...(activeDataset || {
+            employees: [],
+            partners: [],
+            hybrids: [],
+            lots: [],
+            dr_shipments: [],
+            opname_logs: [],
+            week_configs: [],
+            weekly_commitments: [],
+            weekly_partner_reports: [],
+          }),
+          employees: freshEmployees,
+        };
+        activeDataset = mergedDataset;
         matched = resolveMatchFromDataset(activeDataset);
       }
 
@@ -381,6 +392,13 @@ export default function App() {
       return { success: true };
     } catch (e) {
       console.warn("Firestore login error:", e);
+      if (isFirestoreQuotaError(e)) {
+        return {
+          success: false,
+          error:
+            "Kuota harian Firestore sedang habis. Coba lagi setelah reset kuota pukul 00:00 Pacific (~14:00 WIB) atau upgrade paket di Firebase Console.",
+        };
+      }
       return { success: false, error: "Gagal memverifikasi akun employee dari Firestore." };
     }
   };

@@ -2864,7 +2864,7 @@ export default function HomeTab({
                                           {rec.status === "reconciled"
                                             ? "Cocok"
                                             : rec.status === "mismatch"
-                                              ? `Selisih In ${rec.selisihInKg >= 0 ? "+" : ""}${fmtKg(rec.selisihInKg)} / POG ${rec.selisihPogKg >= 0 ? "+" : ""}${fmtKg(rec.selisihPogKg)}`
+                                              ? `Selisih ${rec.selisihLotKg > 0 ? "+" : ""}${fmtKg(rec.selisihLotKg)} Kg`
                                               : "Open"}
                                         </span>
                                       )}
@@ -3519,7 +3519,7 @@ export default function HomeTab({
                       <span className="text-primary">({activeInputMonthKey.toUpperCase()})</span>
                     </h2>
                     <p className="text-[11px] text-[#635b6e] mt-0.5">
-                      Total <strong className="text-[#181a2c]">Mingguan (W1–W4)</strong> harus sama persis dengan total <strong className="text-[#181a2c]">Qty Per Lot</strong> (selisih = 0 Kg). Jika ada selisih, sesuaikan manual di W4 atau Qty per Lot.
+                      Total <strong className="text-[#181a2c]">Stok Akhir Mingguan (W1–W4)</strong> harus sama persis dengan <strong className="text-[#181a2c]">Total LOT</strong> (selisih = 0 Kg). Jika ada selisih, sesuaikan manual di W4 atau Qty per Lot.
                     </p>
                   </div>
                 </div>
@@ -3560,7 +3560,7 @@ export default function HomeTab({
                       return (
                         <div
                           key={summary.hybridKey}
-                          className={`rounded-2xl border p-4 space-y-3 ${
+                          className={`@container rounded-2xl border p-3.5 sm:p-4 space-y-3 ${
                             rec.status === "mismatch"
                               ? "bg-rose-50/50 border-rose-200"
                               : rec.status === "reconciled"
@@ -3583,7 +3583,7 @@ export default function HomeTab({
                               </span>
                             </div>
                             <span
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase ${
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase whitespace-nowrap ${
                                 rec.status === "reconciled"
                                   ? "bg-emerald-600 text-white"
                                   : rec.status === "mismatch"
@@ -3603,39 +3603,38 @@ export default function HomeTab({
                             </span>
                           </div>
 
-                          <div className="grid grid-cols-3 gap-2 text-xs bg-white rounded-xl p-3 border border-[#eceefe]">
-                            <div>
-                              <span className="block text-[10px] font-bold text-[#8E94B7] uppercase">
+                          <div className="bg-white rounded-xl p-3 border border-[#eceefe] text-xs flex flex-col divide-y divide-[#f2f3fc] @[460px]:grid @[460px]:grid-cols-3 @[460px]:gap-3 @[460px]:divide-y-0">
+                            <div className="flex items-center justify-between gap-2 pb-2 @[460px]:block @[460px]:pb-0">
+                              <span className="text-[10px] font-bold text-[#8E94B7] uppercase whitespace-nowrap">
                                 Mingguan (W1–W4)
                               </span>
-                              <div className="font-mono tabular-nums font-bold mt-0.5">
-                                <span className="text-[#154be2]">+{fmtKg(rec.weeklyInKg)}</span>
-                                {" / "}
-                                <span className="text-emerald-700">-{fmtKg(rec.weeklyPogKg)}</span> Kg
+                              <div className="font-mono tabular-nums font-bold @[460px]:mt-0.5 whitespace-nowrap">
+                                <span className="text-[#181a2c]">{fmtKg(rec.weeklyEndingKg)} Kg</span>
+                                <span className="text-[10px] font-semibold text-[#8E94B7] ml-1.5">
+                                  (<span className="text-[#154be2]">+{fmtKg(rec.weeklyInKg)}</span> /{" "}
+                                  <span className="text-emerald-700">-{fmtKg(rec.weeklyPogKg)}</span>)
+                                </span>
                               </div>
                             </div>
-                            <div>
-                              <span className="block text-[10px] font-bold text-[#8E94B7] uppercase">
-                                Per Lot (Akhir Bln)
+                            <div className="flex items-center justify-between gap-2 py-2 @[460px]:block @[460px]:py-0">
+                              <span className="text-[10px] font-bold text-[#8E94B7] uppercase whitespace-nowrap">
+                                Total LOT
                               </span>
-                              <div className="font-mono tabular-nums font-bold mt-0.5">
-                                <span className="text-[#154be2]">+{fmtKg(rec.lotInKg)}</span>
-                                {" / "}
-                                <span className="text-emerald-700">-{fmtKg(rec.lotPogKg)}</span> Kg
+                              <div className="font-mono tabular-nums font-bold @[460px]:mt-0.5 whitespace-nowrap text-primary">
+                                {fmtKg(rec.lotEndingKg)} Kg
                               </div>
                             </div>
-                            <div>
-                              <span className="block text-[10px] font-bold text-[#8E94B7] uppercase">
-                                Selisih (W - Lot)
+                            <div className="flex items-center justify-between gap-2 pt-2 @[460px]:block @[460px]:pt-0">
+                              <span className="text-[10px] font-bold text-[#8E94B7] uppercase whitespace-nowrap">
+                                Selisih (Total LOT)
                               </span>
                               <div
-                                className={`font-mono tabular-nums font-bold mt-0.5 ${
+                                className={`font-mono tabular-nums font-bold @[460px]:mt-0.5 whitespace-nowrap ${
                                   rec.isMatched ? "text-emerald-700" : "text-rose-700"
                                 }`}
                               >
-                                In {rec.selisihInKg > 0 ? "+" : ""}
-                                {fmtKg(rec.selisihInKg)} · POG {rec.selisihPogKg > 0 ? "+" : ""}
-                                {fmtKg(rec.selisihPogKg)} Kg
+                                {rec.selisihLotKg > 0 ? "+" : ""}
+                                {fmtKg(rec.selisihLotKg)} Kg
                               </div>
                             </div>
                           </div>
@@ -3676,20 +3675,20 @@ export default function HomeTab({
 
                             return (
                               <div className="bg-white rounded-xl border border-[#eceefe] p-3 space-y-2.5">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2 min-w-0">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 min-w-0">
                                     <span className="size-2 rounded-full bg-primary shrink-0" />
-                                    <span className="text-[11px] font-bold text-[#181a2c] uppercase tracking-wider">
+                                    <span className="text-[11px] font-bold text-[#181a2c] uppercase tracking-wider truncate">
                                       Existing LOT ({summary.lotRows.length})
                                     </span>
-                                    <span className="text-[11px] font-mono font-bold text-primary">
+                                    <span className="text-[11px] font-mono font-bold text-primary whitespace-nowrap shrink-0">
                                       · {fmtKg(totalCardLotKg)} Kg
                                     </span>
                                   </div>
                                   <button
                                     type="button"
                                     onClick={handleToggleCardAddLot}
-                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer border ${
+                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer border whitespace-nowrap shrink-0 ${
                                       isCardAddOpen
                                         ? "bg-[#181a2c] text-white border-[#181a2c]"
                                         : "bg-[#f4f2ff] hover:bg-[#e7e4ff] text-primary border-[#dce2ff]"
@@ -3698,7 +3697,7 @@ export default function HomeTab({
                                     <span className="material-symbols-outlined text-[13px]">
                                       {isCardAddOpen ? "close" : "add_box"}
                                     </span>
-                                    <span>{isCardAddOpen ? "Tutup Form" : "Tambah LOT"}</span>
+                                    <span>{isCardAddOpen ? "Tutup" : "Tambah LOT"}</span>
                                   </button>
                                 </div>
 
@@ -3707,7 +3706,7 @@ export default function HomeTab({
                                     Belum ada existing LOT tercatat untuk {summary.hybridName}.
                                   </div>
                                 ) : (
-                                  <div className="space-y-3.5 py-1">
+                                  <div className="space-y-2.5">
                                     {summary.lotRows.map((lotItem: any, lotIdx: number) => {
                                       const condLower = String(lotItem?.condition || "")
                                         .trim()
@@ -3786,49 +3785,64 @@ export default function HomeTab({
                                       return (
                                         <div
                                           key={lotItem?.id || `${summary.hybridKey}-lot-${lotIdx}`}
-                                          className={`group rounded-[18px] px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 font-sans transition-all duration-300 ${
+                                          className={`group rounded-[16px] p-3 flex flex-col @[520px]:flex-row @[520px]:items-center @[520px]:justify-between gap-2.5 font-sans border transition-all duration-200 ${
                                             isPendingLot
-                                              ? "bg-amber-100/80 border border-amber-300 shadow-[0_12px_28px_rgba(217,119,6,0.18)]"
-                                              : "bg-[#fbfaff] shadow-[0_12px_28px_rgba(21,75,226,0.2)] hover:shadow-[0_16px_36px_rgba(21,75,226,0.28)]"
+                                              ? "bg-amber-50 border-amber-300 shadow-[0_6px_18px_rgba(217,119,6,0.14)]"
+                                              : "bg-[#fbfaff] border-[#e6e7f7] shadow-[0_6px_18px_rgba(21,75,226,0.1)] hover:shadow-[0_10px_24px_rgba(21,75,226,0.16)]"
                                           }`}
                                         >
-                                          <div className="min-w-0 flex-1">
-                                            <div className="flex items-center gap-2 flex-wrap">
-                                              <p className="font-semibold text-[#181a2c] text-sm tracking-tight">
-                                                {lotItem?.lot || "-"}
-                                              </p>
-                                              <div className="px-2 py-0.5 rounded-full bg-red-100/50 border border-red-200">
-                                                <p className="text-[8.5px] font-bold text-red-700 uppercase tracking-wide">
-                                                  EXP: {expLabel || "-"}
+                                          <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex items-center gap-1.5 flex-wrap">
+                                                <p className="font-bold text-[#181a2c] text-xs sm:text-sm tracking-tight leading-tight">
+                                                  {lotItem?.lot || "-"}
                                                 </p>
+                                                <span className="px-2 py-0.5 rounded-full bg-red-100/60 border border-red-200 text-[8.5px] font-bold text-red-700 uppercase tracking-wide whitespace-nowrap">
+                                                  EXP: {expLabel || "-"}
+                                                </span>
+                                                <span
+                                                  className={`hidden @[520px]:inline-block px-2 py-0.5 rounded-full border text-[8px] font-bold uppercase tracking-wider whitespace-nowrap ${condBadge.cls}`}
+                                                >
+                                                  {condBadge.label}
+                                                </span>
                                               </div>
-                                              <div
-                                                className={`px-2.5 py-0.5 rounded-full border text-[8px] font-bold uppercase tracking-wider ${condBadge.cls}`}
-                                              >
-                                                {condBadge.label}
+                                              <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-[#8E94B7] mt-1 font-medium">
+                                                <span className="whitespace-nowrap">
+                                                  Sebelum ({String(prevActiveKey).toUpperCase()}):{" "}
+                                                  <strong className="text-slate-700 font-semibold">
+                                                    {prevVal} Kg
+                                                  </strong>
+                                                </span>
+                                                {picName && picName !== "Unknown" && (
+                                                  <span className="hidden @[520px]:inline text-[9px] font-semibold uppercase tracking-wider">
+                                                    · PIC:{" "}
+                                                    <strong className="text-primary font-bold">
+                                                      {picName}
+                                                    </strong>
+                                                  </span>
+                                                )}
                                               </div>
                                             </div>
-                                            <div className="flex items-center gap-2 flex-wrap text-[10px] text-[#8E94B7] mt-0.5 font-medium">
-                                              <span>
-                                                Stok sebelum ({String(prevActiveKey).toUpperCase()}):{" "}
-                                                <span className="text-slate-700 font-semibold">
-                                                  {prevVal} Kg
-                                                </span>
+                                            <div className="flex flex-col items-end gap-0.5 shrink-0 @[520px]:hidden">
+                                              <span
+                                                className={`px-2 py-0.5 rounded-full border text-[8px] font-bold uppercase tracking-wider whitespace-nowrap ${condBadge.cls}`}
+                                              >
+                                                {condBadge.label}
                                               </span>
                                               {picName && picName !== "Unknown" && (
-                                                <span className="text-[9px] text-[#8E94B7] font-semibold uppercase tracking-wider">
-                                                  · PIC:{" "}
-                                                  <span className="text-primary font-bold">
+                                                <span className="text-[8.5px] text-[#8E94B7] font-semibold uppercase tracking-wider text-right max-w-[120px] truncate">
+                                                  PIC:{" "}
+                                                  <strong className="text-primary font-bold">
                                                     {picName}
-                                                  </span>
+                                                  </strong>
                                                 </span>
                                               )}
                                             </div>
                                           </div>
 
-                                          <div className="flex items-center gap-2 flex-shrink-0">
-                                            <div className="inline-flex items-center gap-2.5 bg-primary px-3.5 py-1.5 rounded-full shadow-[0_10px_24px_rgba(21,75,226,0.38)]">
-                                              <p className="text-[11px] font-black text-white flex-shrink-0">
+                                          <div className="flex items-center justify-between @[520px]:justify-end gap-2 shrink-0 pt-2 border-t border-[#eceefe] @[520px]:pt-0 @[520px]:border-t-0">
+                                            <div className="inline-flex items-center gap-2 bg-primary px-3 py-1.5 rounded-full shadow-[0_6px_16px_rgba(21,75,226,0.3)] whitespace-nowrap">
+                                              <span className="text-[11px] font-black text-white">
                                                 {!isNaN(lotStockNum) && lotStockNum < 1
                                                   ? lotStockNum.toFixed(2)
                                                   : isHabis
@@ -3837,23 +3851,23 @@ export default function HomeTab({
                                                 <span className="text-[8.5px] text-white/75 font-medium">
                                                   Kg
                                                 </span>
-                                              </p>
-                                              <div className="w-px h-3.5 bg-white/25 flex-shrink-0" />
-                                              <p className="text-[10px] font-black text-amber-300 uppercase tracking-tight flex-shrink-0">
+                                              </span>
+                                              <span className="w-px h-3 bg-white/25" />
+                                              <span className="text-[10px] font-black text-amber-300 uppercase tracking-tight">
                                                 {lotItem?.aging ?? 0} BLN
-                                              </p>
+                                              </span>
                                             </div>
 
-                                            <div className="flex gap-1.5 flex-shrink-0">
+                                            <div className="flex items-center gap-1.5 shrink-0">
                                               <button
                                                 type="button"
                                                 onClick={() =>
                                                   setEditModal({ isOpen: true, item: lotItem })
                                                 }
-                                                className="size-9 rounded-full bg-[#edecff] text-primary hover:bg-[#e6e6ff] transition-all flex items-center justify-center border border-[#c4c5d8] shadow-sm cursor-pointer"
+                                                className="size-8 rounded-full bg-[#edecff] text-primary hover:bg-[#e6e6ff] transition-all flex items-center justify-center border border-[#c4c5d8] shadow-sm cursor-pointer"
                                                 title="Edit LOT"
                                               >
-                                                <span className="material-symbols-outlined text-[18px]">
+                                                <span className="material-symbols-outlined text-[16px]">
                                                   edit_square
                                                 </span>
                                               </button>
@@ -3862,10 +3876,10 @@ export default function HomeTab({
                                                 onClick={() =>
                                                   setDeleteModal({ isOpen: true, item: lotItem })
                                                 }
-                                                className="size-9 rounded-full bg-red-50 text-red-500 hover:bg-red-100 transition-all flex items-center justify-center border border-red-100 shadow-sm cursor-pointer"
+                                                className="size-8 rounded-full bg-red-50 text-red-500 hover:bg-red-100 transition-all flex items-center justify-center border border-red-100 shadow-sm cursor-pointer"
                                                 title="Hapus LOT"
                                               >
-                                                <span className="material-symbols-outlined text-[18px]">
+                                                <span className="material-symbols-outlined text-[16px]">
                                                   delete_sweep
                                                 </span>
                                               </button>

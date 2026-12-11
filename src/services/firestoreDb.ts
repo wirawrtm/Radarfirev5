@@ -22,13 +22,24 @@ import {
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import {
+  clearFirestoreQuotaCooldown,
   db,
   handleFirestoreError,
   isBootstrappedAdminEmail,
+  isFirestoreQuotaCooldownActive,
+  isFirestoreQuotaError,
+  markFirestoreQuotaExceeded,
   notifyFirestoreRulesAlert,
   OperationType,
 } from "../firebase";
 import firebaseConfig from "../firebaseConfig";
+import {
+  readCachedCollection,
+  readCachedDoc,
+  removeCachedDocs,
+  upsertCachedDoc,
+  writeCachedCollection,
+} from "../utils/firestoreLocalCache";
 import {
   buildWeeklyPartnerReportDocId,
   clampStr,
@@ -79,6 +90,7 @@ export interface FirestoreAllData {
   dataset: NormalizedDataset;
   accessRules: Record<string, Record<string, boolean>>;
   syncMode?: "full" | "delta" | "cache";
+  quotaExceeded?: boolean;
 }
 
 export const LAST_SYNC_STORAGE_KEY = `radar_fs_last_sync_v1_${firebaseConfig.projectId}_${firebaseConfig.firestoreDatabaseId || "default"}`;
@@ -112,6 +124,7 @@ const bootstrapInFlight = new Map<string, Promise<void>>();
 
 export async function ensureUserBootstrap(user: User): Promise<void> {
   if (!user?.uid || !user.email) return;
+  if (isFirestoreQuotaCooldownActive()) return;
 
   const existingPromise = bootstrapInFlight.get(user.uid);
   if (existingPromise) {
@@ -197,13 +210,15 @@ export function isPermissionDeniedError(err: unknown): boolean {
 }
 
 export function isQuotaExceededError(err: unknown): boolean {
+  if (isFirestoreQuotaError(err)) return true;
   const code = String((err as any)?.code || "").toLowerCase();
   const msg = String((err as any)?.message || err || "").toLowerCase();
   return (
     code.includes("resource-exhausted") ||
     msg.includes("quota exceeded") ||
     msg.includes("resource_exhausted") ||
-    msg.includes("resource-exhausted")
+    msg.includes("resource-exhausted") ||
+    msg.includes("http 429")
   );
 }
 
@@ -430,6 +445,7 @@ async function raceTimeout<T>(promise: Promise<T>, ms: number, msg: string): Pro
 export async function checkHasRemoteUpdates(sinceMs: number): Promise<boolean> {
   if (!sinceMs || sinceMs <= 0) return false;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  if (isFirestoreQuotaCooldownActive()) return false;
 
   try {
     const sinceTs = Timestamp.fromMillis(sinceMs + 2000);
@@ -439,21 +455,38 @@ export async function checkHasRemoteUpdates(sinceMs: number): Promise<boolean> {
       "Timeout checking remote updates",
     );
     return !opnameSnap.empty;
-  } catch {
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    }
     return false;
   }
+}
+
+async function readColFromLocalCache<T>(colName: string, user: User | null): Promise<T[] | null> {
+  const idbDocs = await readCachedCollection<T>(colName);
+  if (idbDocs !== null) {
+    return idbDocs;
+  }
+  try {
+    const snap = await getDocsFromCache(getScopedQuery(colName, user));
+    if (!snap.empty) {
+      const docs = snap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) })) as T[];
+      void writeCachedCollection(colName, docs as Array<Record<string, any>>);
+      return docs;
+    }
+  } catch {
+    // memory cache miss is expected on cold reload
+  }
+  return null;
 }
 
 export async function fetchAllFromCacheOnly(
   user: User | null,
 ): Promise<FirestoreAllData | null> {
   const readCacheCol = async <T,>(colName: string): Promise<T[]> => {
-    try {
-      const snap = await getDocsFromCache(getScopedQuery(colName, user));
-      return snap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) })) as T[];
-    } catch {
-      return [];
-    }
+    const cached = await readColFromLocalCache<T>(colName, user);
+    return cached || [];
   };
 
   const [employees, partners, rawHybrids, rawLots, rawDrShipments, rawOpnameLogs, accessDocs, rawWeekConfigs, rawWeeklyCommitments, rawWeeklyPartnerReports] =
@@ -572,7 +605,10 @@ async function fetchCollectionViaRest<T>(colName: string, user?: User | null): P
             : `Firestore REST HTTP ${res.status} on ${colName}: ${errBody}`,
       );
       if (res.status === 403) err.code = "permission-denied";
-      if (res.status === 429) err.code = "resource-exhausted";
+      if (res.status === 429) {
+        err.code = "resource-exhausted";
+        markFirestoreQuotaExceeded();
+      }
       throw err;
     }
     const json: any = await res.json();
@@ -592,6 +628,43 @@ async function fetchCollectionViaRest<T>(colName: string, user?: User | null): P
   return docs;
 }
 
+/**
+ * Lightweight single-collection fetch for employee login verification so a mistyped
+ * password never triggers a full 10-collection Firestore download.
+ */
+export async function fetchEmployeesOnlyFirestore(
+  user: User | null,
+): Promise<EmployeeFsDoc[]> {
+  if (isFirestoreQuotaCooldownActive()) {
+    const cached = await readColFromLocalCache<EmployeeFsDoc>("employees", user);
+    if (cached && cached.length > 0) return cached;
+    const err: any = new Error("Quota exceeded (Firestore daily read limit reached).");
+    err.code = "resource-exhausted";
+    throw err;
+  }
+
+  try {
+    const snap = await raceTimeout(
+      getDocs(getScopedQuery("employees", user)),
+      10000,
+      "Koneksi lambat / timeout saat memuat employees.",
+    );
+    const docs = snap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) })) as EmployeeFsDoc[];
+    void writeCachedCollection("employees", docs as Array<Record<string, any>>);
+    return docs;
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+      const cached = await readColFromLocalCache<EmployeeFsDoc>("employees", user);
+      if (cached && cached.length > 0) return cached;
+      throw err;
+    }
+    const cached = await readColFromLocalCache<EmployeeFsDoc>("employees", user);
+    if (cached && cached.length > 0) return cached;
+    throw err;
+  }
+}
+
 export async function fetchAllFirestoreData(
   user: User | null,
   options?: { forceFull?: boolean },
@@ -607,12 +680,36 @@ export async function fetchAllFirestoreData(
     if (cachedOnly) return cachedOnly;
   }
 
-  let usedRestFallback = false;
+  if (options?.forceFull) {
+    clearFirestoreQuotaCooldown();
+  } else if (isFirestoreQuotaCooldownActive()) {
+    const cachedOnly = await fetchAllFromCacheOnly(user);
+    if (cachedOnly) {
+      return { ...cachedOnly, quotaExceeded: true };
+    }
+    const err: any = new Error("Quota exceeded (Firestore daily read limit reached).");
+    err.code = "resource-exhausted";
+    throw err;
+  }
+
+  let quotaExceededInCycle = false;
+  let firstQuotaError: unknown = null;
+
+  const recordQuotaError = (err: unknown) => {
+    quotaExceededInCycle = true;
+    if (!firstQuotaError) firstQuotaError = err;
+    markFirestoreQuotaExceeded();
+  };
 
   const fetchColFull = async <T,>(
     colName: string,
     colOpts?: { optional?: boolean },
   ): Promise<T[]> => {
+    if (quotaExceededInCycle) {
+      if (colOpts?.optional) return [];
+      throw firstQuotaError || Object.assign(new Error("Quota exceeded."), { code: "resource-exhausted" });
+    }
+
     const attemptSdkFetch = async () => {
       const snap = await raceTimeout(
         getDocs(getScopedQuery(colName, user)),
@@ -623,12 +720,22 @@ export async function fetchAllFirestoreData(
     };
 
     try {
-      return await attemptSdkFetch();
+      const docs = await attemptSdkFetch();
+      void writeCachedCollection(colName, docs as Array<Record<string, any>>);
+      return docs;
     } catch (err) {
+      if (isQuotaExceededError(err)) {
+        recordQuotaError(err);
+        if (colOpts?.optional) return [];
+        throw err;
+      }
+
       const msg = String((err as any)?.message || err || "").toLowerCase();
       const code = String((err as any)?.code || "").toLowerCase();
       const canUseOnlineFallback =
         !isPermissionDeniedError(err) &&
+        !isQuotaExceededError(err) &&
+        !quotaExceededInCycle &&
         (typeof navigator === "undefined" || navigator.onLine !== false) &&
         (code.includes("unavailable") ||
           msg.includes("unavailable") ||
@@ -641,9 +748,14 @@ export async function fetchAllFirestoreData(
       if (canUseOnlineFallback) {
         try {
           const restDocs = await fetchCollectionViaRest<T>(colName, user);
-          usedRestFallback = true;
+          void writeCachedCollection(colName, restDocs as Array<Record<string, any>>);
           return restDocs;
         } catch (restErr) {
+          if (isQuotaExceededError(restErr)) {
+            recordQuotaError(restErr);
+            if (colOpts?.optional) return [];
+            throw restErr;
+          }
           err = restErr;
         }
       }
@@ -678,17 +790,22 @@ export async function fetchAllFirestoreData(
     colOpts?: { optional?: boolean },
   ): Promise<T[] | null> => {
     try {
-      const colRef = getScopedQuery(colName, user);
-      const cacheSnap = await getDocsFromCache(colRef);
-      if (cacheSnap.empty && !colOpts?.optional) {
+      const cachedDocs = await readColFromLocalCache<T>(colName, user);
+      if ((!cachedDocs || cachedDocs.length === 0) && !colOpts?.optional) {
         return null;
       }
       const merged = new Map<string, T>();
-      cacheSnap.docs.forEach((d) => {
-        merged.set(d.id, { doc_id: d.id, ...(d.data() as any) } as T);
+      (cachedDocs || []).forEach((d) => {
+        if (d?.doc_id) merged.set(d.doc_id, d);
       });
 
+      if (quotaExceededInCycle) {
+        usedCacheFallback = true;
+        return Array.from(merged.values());
+      }
+
       try {
+        const colRef = getScopedQuery(colName, user);
         const deltaSnap = await raceTimeout(
           getDocs(query(colRef, where("updatedAt", ">", sinceTs))),
           10000,
@@ -697,18 +814,25 @@ export async function fetchAllFirestoreData(
         deltaSnap.docs.forEach((d) => {
           merged.set(d.id, { doc_id: d.id, ...(d.data() as any) } as T);
         });
+        const mergedArr = Array.from(merged.values());
+        if (!deltaSnap.empty) {
+          void writeCachedCollection(colName, mergedArr as Array<Record<string, any>>);
+        }
+        return mergedArr;
       } catch (deltaErr) {
+        if (isQuotaExceededError(deltaErr)) {
+          recordQuotaError(deltaErr);
+        }
         if (!user && isPermissionDeniedError(deltaErr)) {
           throw deltaErr;
         }
         // Weak signal / quota / offline fallback: keep local IndexedDB cache if available!
-        if (merged.size > 0 || cacheSnap.empty === false || colOpts?.optional) {
+        if (merged.size > 0 || cachedDocs !== null || colOpts?.optional) {
           usedCacheFallback = true;
           return Array.from(merged.values());
         }
         return null;
       }
-      return Array.from(merged.values());
     } catch (err) {
       if (!user && isPermissionDeniedError(err)) {
         throw err;
@@ -747,7 +871,7 @@ export async function fetchAllFirestoreData(
     ]);
 
     // Per-collection fallback: only fetch full for specific collections missing from local cache
-    // instead of forcing all 9 collections (~5,000+ reads) to re-download!
+    // instead of forcing all 10 collections (~5,000+ reads) to re-download!
     const resolveCol = async <T,>(
       deltaRes: T[] | null,
       colName: string,
@@ -782,7 +906,7 @@ export async function fetchAllFirestoreData(
         resolveCol(deltaWeeklyPartnerReports, "weekly_partner_reports", { optional: true }),
       ]);
 
-      if (!usedCacheFallback) {
+      if (!usedCacheFallback && !quotaExceededInCycle) {
         writeLastSyncMs(nowMs);
       }
       const accessRules = parseAccessAndSkuMetaDocs(finalAccessDocs);
@@ -807,19 +931,25 @@ export async function fetchAllFirestoreData(
           weekly_partner_reports,
         },
         accessRules,
-        syncMode: usedCacheFallback ? "cache" : "delta",
+        syncMode: usedCacheFallback || quotaExceededInCycle ? "cache" : "delta",
+        quotaExceeded: quotaExceededInCycle,
       };
     } catch (deltaFallbackErr) {
       if (!options?.forceFull) {
         const cachedOnly = await fetchAllFromCacheOnly(user);
-        if (cachedOnly) return cachedOnly;
+        if (cachedOnly) {
+          return {
+            ...cachedOnly,
+            quotaExceeded: quotaExceededInCycle || isQuotaExceededError(deltaFallbackErr),
+          };
+        }
       }
       throw deltaFallbackErr;
     }
   }
 
   try {
-    // Preflight a single collection in public mode so unpublished Console rules fail cleanly in 1 request without 7x error spam
+    // Preflight a single collection so unpublished rules or exhausted quota fail cleanly in 1 request
     const accessDocs = await fetchColFull<any>("access_rules");
 
     // Stage 1: small metadata/config collections
@@ -831,17 +961,13 @@ export async function fetchAllFirestoreData(
       fetchColFull<WeeklyPartnerReportFsDoc>("weekly_partner_reports", { optional: true }),
     ]);
 
-    // Stage 2: medium collections (bounded concurrency to avoid WebChannel/IndexedDB contention)
-    const [partners, rawLots] = await Promise.all([
-      fetchColFull<PartnerFsDoc>("partners"),
-      fetchColFull<LotFsDoc>("lots"),
-    ]);
+    // Stage 2: medium collections (sequential if quota is sensitive, short-circuited on 429)
+    const partners = await fetchColFull<PartnerFsDoc>("partners");
+    const rawLots = await fetchColFull<LotFsDoc>("lots");
 
     // Stage 3: large operational collections
-    const [rawOpnameLogs, rawDrShipments] = await Promise.all([
-      fetchColFull<OpnameLogFsDoc>("opname_logs"),
-      fetchColFull<DrShipmentFsDoc>("dr_shipments"),
-    ]);
+    const rawOpnameLogs = await fetchColFull<OpnameLogFsDoc>("opname_logs");
+    const rawDrShipments = await fetchColFull<DrShipmentFsDoc>("dr_shipments");
 
     writeLastSyncMs(nowMs);
 
@@ -868,11 +994,17 @@ export async function fetchAllFirestoreData(
       },
       accessRules,
       syncMode: "full",
+      quotaExceeded: false,
     };
   } catch (err) {
     if (!options?.forceFull) {
       const cachedOnly = await fetchAllFromCacheOnly(user);
-      if (cachedOnly) return cachedOnly;
+      if (cachedOnly) {
+        return {
+          ...cachedOnly,
+          quotaExceeded: quotaExceededInCycle || isQuotaExceededError(err),
+        };
+      }
     }
     throw err;
   }
@@ -1093,6 +1225,26 @@ async function commitInChunks(
     );
   };
 
+  const syncLocalCacheAfterSlice = async (slice: typeof ops) => {
+    const deletesByCol = new Map<string, string[]>();
+    for (const op of slice) {
+      if (op.type === "delete") {
+        const list = deletesByCol.get(op.colName) || [];
+        list.push(op.docId);
+        deletesByCol.set(op.colName, list);
+      } else if (op.data) {
+        await upsertCachedDoc(op.colName, op.docId, {
+          ...op.data,
+          doc_id: op.docId,
+          updatedAt: Timestamp.now(),
+        });
+      }
+    }
+    for (const [colName, ids] of deletesByCol.entries()) {
+      await removeCachedDocs(colName, ids);
+    }
+  };
+
   const CONCURRENCY = 5;
   for (let w = 0; w < chunks.length; w += CONCURRENCY) {
     const wave = chunks.slice(w, w + CONCURRENCY);
@@ -1106,8 +1258,9 @@ async function commitInChunks(
             15000,
             "Koneksi lambat / timeout saat menyimpan data ke Firestore.",
           );
+          void syncLocalCacheAfterSlice(slice);
         } catch (err) {
-          if (slice.length > 1 && !isLikelyNetworkError(err)) {
+          if (slice.length > 1 && !isLikelyNetworkError(err) && !isQuotaExceededError(err)) {
             for (const op of slice) {
               const singleBatch = writeBatch(db);
               applyBatchWriteOp(singleBatch, op);
@@ -1117,6 +1270,7 @@ async function commitInChunks(
                   15000,
                   "Koneksi lambat / timeout saat menyimpan data ke Firestore.",
                 );
+                void syncLocalCacheAfterSlice([op]);
               } catch (singleErr) {
                 emitOrThrow(singleErr, op);
               }
@@ -1155,6 +1309,11 @@ async function resolveServerExistingDocIds(
   await Promise.all(
     uniqueIds.map(async (id) => {
       try {
+        const localDoc = await readCachedDoc(colName, id);
+        if (localDoc) {
+          existing.add(id);
+          return;
+        }
         const cached = await getDocFromCache(doc(db, colName, id));
         if (cached.exists()) {
           existing.add(id);
@@ -1167,13 +1326,20 @@ async function resolveServerExistingDocIds(
     }),
   );
 
+  if (isFirestoreQuotaCooldownActive()) {
+    return existing;
+  }
+
   const WAVE = 15;
   for (let i = 0; i < uncachedIds.length; i += WAVE) {
     const slice = uncachedIds.slice(i, i + WAVE);
     const snaps = await Promise.all(
       slice.map((id) =>
         raceTimeout(getDoc(doc(db, colName, id)), 5000, `Timeout cek ${colName}/${id}`).catch(
-          () => null,
+          (err) => {
+            if (isQuotaExceededError(err)) markFirestoreQuotaExceeded();
+            return null;
+          },
         ),
       ),
     );
@@ -1503,9 +1669,9 @@ export async function saveAccessRulesFirestore(
   const ownerUid = user?.uid || "public";
   let existing = new Set<string>();
   try {
-    const cacheSnap = await getDocsFromCache(getScopedQuery("access_rules", user));
-    if (!cacheSnap.empty) {
-      existing = new Set(cacheSnap.docs.map((d) => d.id));
+    const localAccess = await readColFromLocalCache<{ doc_id: string }>("access_rules", user || null);
+    if (localAccess && localAccess.length > 0) {
+      existing = new Set(localAccess.map((d) => d.doc_id).filter(Boolean));
     }
   } catch {
     // fallback to server ID list below
@@ -2047,15 +2213,24 @@ export async function saveBatchActivityToFirestore(
   // Verify existence using local IndexedDB cache first to avoid wasting daily read quota
   let detectedQuotaExceeded = false;
   const checkLiveDoc = async (colName: string, docId: string) => {
+    const localDoc = await readCachedDoc(colName, docId);
+    if (localDoc) {
+      return { exists: () => true, data: () => localDoc };
+    }
     const ref = doc(db, colName, docId);
     try {
       return await getDocFromCache(ref);
     } catch {
+      if (isFirestoreQuotaCooldownActive()) {
+        detectedQuotaExceeded = true;
+        return null;
+      }
       try {
         return await raceTimeout(getDoc(ref), 4500, `Timeout live doc check (${colName}/${docId})`);
       } catch (err) {
         if (isQuotaExceededError(err)) {
           detectedQuotaExceeded = true;
+          markFirestoreQuotaExceeded();
         }
         return null;
       }
@@ -5641,15 +5816,21 @@ export async function saveWeeklyPartnerReportCellFirestore(
 
   let existsOnServer = false;
   try {
-    const cachedSnap = await getDocFromCache(reportRef);
-    if (cachedSnap.exists()) {
+    const localCached = await readCachedDoc<Record<string, any>>("weekly_partner_reports", reportDocId);
+    if (localCached) {
       existsOnServer = true;
-      rawExisting = { doc_id: reportDocId, ...(cachedSnap.data() as Record<string, any>) };
+      rawExisting = { doc_id: reportDocId, ...localCached };
+    } else {
+      const cachedSnap = await getDocFromCache(reportRef);
+      if (cachedSnap.exists()) {
+        existsOnServer = true;
+        rawExisting = { doc_id: reportDocId, ...(cachedSnap.data() as Record<string, any>) };
+      }
     }
   } catch {
     // ignore cache miss
   }
-  if (!existsOnServer) {
+  if (!existsOnServer && !isFirestoreQuotaCooldownActive()) {
     try {
       const liveSnap = await raceTimeout(
         getDoc(reportRef),
@@ -5660,9 +5841,12 @@ export async function saveWeeklyPartnerReportCellFirestore(
         existsOnServer = true;
         rawExisting = { doc_id: reportDocId, ...(liveSnap.data() as Record<string, any>) };
       }
-    } catch {
+    } catch (err) {
+      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded();
       existsOnServer = Boolean(cachedInMemory);
     }
+  } else if (!existsOnServer) {
+    existsOnServer = Boolean(cachedInMemory);
   }
 
   const prevMonth = sanitizeWeeklyPartnerReportMonth(rawExisting?.[params.monthKey]);
@@ -5827,8 +6011,7 @@ export async function reconcileMonthEndPartnerHybridFirestore(
     const fmtDiff = (v: number) => `${v > 0 ? "+" : ""}${v} Kg`;
     throw new Error(
       `Rekonsiliasi ditolak: Terdapat selisih untuk ${params.hybridName} bulan ${params.monthKey.toUpperCase()} — ` +
-        `Selisih Stock In: ${fmtDiff(reconciliation.selisihInKg)} (Mingguan ${reconciliation.weeklyInKg} Kg vs Lot ${reconciliation.lotInKg} Kg), ` +
-        `Selisih POG: ${fmtDiff(reconciliation.selisihPogKg)} (Mingguan ${reconciliation.weeklyPogKg} Kg vs Lot ${reconciliation.lotPogKg} Kg). ` +
+        `Selisih Total LOT: ${fmtDiff(reconciliation.selisihLotKg)} (Stok Akhir Mingguan ${reconciliation.weeklyEndingKg} Kg vs Total LOT ${reconciliation.lotEndingKg} Kg). ` +
         `Sesuaikan manual di W4 (Input Mingguan) atau Qty per Lot hingga selisih = 0 Kg.`,
     );
   }
@@ -5851,14 +6034,22 @@ export async function reconcileMonthEndPartnerHybridFirestore(
   let existsOnServer = Boolean(weeklyDoc);
   if (!existsOnServer) {
     try {
-      const snap = await getDocFromCache(reportRef);
-      existsOnServer = snap.exists();
+      const localDoc = await readCachedDoc("weekly_partner_reports", reportDocId);
+      if (localDoc) {
+        existsOnServer = true;
+      } else {
+        const snap = await getDocFromCache(reportRef);
+        existsOnServer = snap.exists();
+      }
     } catch {
-      try {
-        const live = await getDoc(reportRef);
-        existsOnServer = live.exists();
-      } catch {
-        existsOnServer = false;
+      if (!isFirestoreQuotaCooldownActive()) {
+        try {
+          const live = await getDoc(reportRef);
+          existsOnServer = live.exists();
+        } catch (err) {
+          if (isQuotaExceededError(err)) markFirestoreQuotaExceeded();
+          existsOnServer = false;
+        }
       }
     }
   }
@@ -6121,6 +6312,7 @@ export async function recordUserLoginActivity(params: {
 
   if (withinCooldown) return;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  if (isFirestoreQuotaCooldownActive()) return;
 
   const docRef = doc(db, "login_logs", docId);
   try {
@@ -6144,6 +6336,10 @@ export async function recordUserLoginActivity(params: {
     localMap[docId] = { ...localMap[docId], source: "firestore" };
     writeLocalLoginLogsMap(localMap);
   } catch (err: any) {
+    if (isQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+      return;
+    }
     const code = String(err?.code || "").toLowerCase();
     const msg = String(err?.message || "").toLowerCase();
     if (code === "not-found" || msg.includes("no document to update")) {
@@ -6215,6 +6411,7 @@ export async function touchUserLastActive(params: {
   }
 
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  if (isFirestoreQuotaCooldownActive()) return;
 
   try {
     await raceTimeout(
@@ -6226,7 +6423,10 @@ export async function touchUserLastActive(params: {
       "Timeout update last_active_at",
     );
     writeThrottleTimestamp(ACTIVE_LOG_THROTTLE_KEY, docId, nowMs);
-  } catch {
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    }
     // Abaikan diam-diam bila dokumen belum ada / offline / rules belum diperbarui
   }
 }
@@ -6242,7 +6442,10 @@ export async function fetchLoginLogsFirestore(limitCount = 100): Promise<{
     ),
   );
 
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+  if (
+    (typeof navigator !== "undefined" && navigator.onLine === false) ||
+    isFirestoreQuotaCooldownActive()
+  ) {
     return { logs: localList, rulesBlocked: false, fromLocalFallback: true };
   }
 

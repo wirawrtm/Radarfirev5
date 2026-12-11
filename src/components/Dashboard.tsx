@@ -7338,7 +7338,7 @@ const Dashboard = ({
                     <span>Perlu Refresh</span>
                   )}
                 </button>
-                {(firestoreReadError || firestoreRulesAlert || needsRulesPublish) && (
+                {(firestoreReadError || isFirestoreQuotaExceeded || firestoreRulesAlert || needsRulesPublish) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -7521,7 +7521,7 @@ const Dashboard = ({
         </div>
       )}
 
-      {(firestoreReadError || firestoreRulesAlert || needsRulesPublish) && (
+      {(firestoreReadError || isFirestoreQuotaExceeded || firestoreRulesAlert || needsRulesPublish) && (
         isFirestoreQuotaExceeded ? (
           <div className="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 text-xs">
