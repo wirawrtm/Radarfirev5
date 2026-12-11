@@ -68,6 +68,7 @@
         "area": { "type": "string", "maxLength": 80 },
         "status": { "type": "string", "enum": ["Aktif", "Nonaktif"] },
         "picEmail": { "type": "string", "maxLength": 120 },
+        "password": { "type": "string", "maxLength": 80 },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -245,6 +246,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["doc_id", "partner_id", "hybrid_id", "crop_year", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "LoginLog": {
+      "title": "LoginLog",
+      "description": "Lightweight per-user latest login activity summary (1 document per user upserted with client-side cooldown).",
+      "type": "object",
+      "properties": {
+        "doc_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_key": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "position": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "division_group": { "type": "string", "enum": ["Field Corn", "Fresh Corn", "Vegetables", "All"] },
+        "login_method": { "type": "string", "enum": ["google_admin", "employee_selector", "role_shortcut", "credential"] },
+        "login_count": { "type": "integer" },
+        "last_login_at": { "type": "string", "format": "date-time" },
+        "last_active_at": { "type": "string", "format": "date-time" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["doc_id", "user_key", "display_name", "position", "division_group", "login_method", "login_count", "last_login_at", "ownerUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -295,6 +316,10 @@
     "/weekly_partner_reports/{reportId}": {
       "schema": { "$ref": "#/entities/WeeklyPartnerReport" },
       "description": "Weekly partner+hybrid progress report (w1..w4, lot-agnostic) with month-end lot reconciliation status."
+    },
+    "/login_logs/{logId}": {
+      "schema": { "$ref": "#/entities/LoginLog" },
+      "description": "Lightweight 1-doc-per-user login activity tracker loaded lazily on demand."
     }
   }
 }

@@ -291,7 +291,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'doc_id', 'username', 'full_name', 'position', 'role_level',
           'upline_id', 'subordinate_ids', 'access_scope_ids', 'division_group',
-          'province', 'area', 'status', 'picEmail', 'ownerUid', 'createdAt', 'updatedAt'
+          'province', 'area', 'status', 'picEmail', 'password', 'ownerUid', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.doc_id) &&
         isStr(data.username, 0, 80) &&
@@ -306,6 +306,7 @@ service cloud.firestore {
         isStr(data.area, 0, 80) &&
         data.status in ['Aktif', 'Nonaktif'] &&
         (!('picEmail' in data) || isOptStr(data.picEmail, 120)) &&
+        (!('password' in data) || isOptStr(data.password, 80)) &&
         isValidId(data.ownerUid) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -433,6 +434,30 @@ service cloud.firestore {
         (!('mar' in affected) || isValidMonthCell(data.mar));
     }
 
+    function isValidLoginLog(data) {
+      return data.keys().hasAll([
+          'doc_id', 'user_key', 'display_name', 'position', 'division_group',
+          'login_method', 'login_count', 'last_login_at', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'doc_id', 'user_key', 'display_name', 'position', 'division_group',
+          'login_method', 'login_count', 'last_login_at', 'last_active_at', 'ownerUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.doc_id) &&
+        isStr(data.user_key, 1, 80) &&
+        isStr(data.display_name, 1, 120) &&
+        isStr(data.position, 1, 100) &&
+        isValidDivisionOrAll(data.division_group) &&
+        data.login_method is string &&
+        data.login_method in ['google_admin', 'employee_selector', 'role_shortcut', 'credential'] &&
+        data.login_count is int && data.login_count >= 1 && data.login_count <= 10000000 &&
+        data.last_login_at is timestamp &&
+        (!('last_active_at' in data) || data.last_active_at is timestamp) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isPublicOrAuthOwnerUid(ownerUid) {
       return ownerUid == (isSignedIn() ? request.auth.uid : 'public');
     }
@@ -521,7 +546,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'username', 'full_name', 'position', 'role_level', 'upline_id',
           'subordinate_ids', 'access_scope_ids', 'division_group',
-          'province', 'area', 'status', 'picEmail', 'updatedAt'
+          'province', 'area', 'status', 'picEmail', 'password', 'updatedAt'
         ]);
       allow delete: if isValidId(empId);
     }
@@ -725,6 +750,48 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(reportId);
+    }
+
+    match /login_logs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if true;
+      allow create: if isValidId(logId) &&
+        isValidLoginLog(incoming()) &&
+        incoming().doc_id == logId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().last_login_at == request.time &&
+        (!('last_active_at' in incoming()) || incoming().last_active_at == request.time) &&
+        incoming().login_count == 1;
+      allow update: if isValidId(logId) &&
+        isValidLoginLog(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().last_login_at == request.time &&
+            (!('last_active_at' in incoming()) || incoming().last_active_at == request.time) &&
+            incoming().login_count >= existing().login_count &&
+            incoming().login_count <= existing().login_count + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'user_key', 'display_name', 'position', 'division_group',
+              'login_method', 'login_count', 'last_login_at', 'last_active_at', 'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().login_count == existing().login_count &&
+            incoming().last_login_at == existing().last_login_at &&
+            ('last_active_at' in incoming()) &&
+            incoming().last_active_at == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'last_active_at', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(logId);
     }
   }
 }

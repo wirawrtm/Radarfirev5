@@ -6,12 +6,15 @@ import { getResolvedRole } from "./utils/hierarchy";
 import { Login } from "./components/auth/Login";
 import Dashboard from "./components/Dashboard";
 import { useFirebase } from "./contexts/FirebaseContext";
-import { fetchAllFirestoreData } from "./services/firestoreDb";
-import { hydrateDashboardFromNormalized } from "./utils/firestoreNormalization";
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
-  isBootstrappedAdminEmail,
-} from "./firebase";
+  clearLoginActivityThrottle,
+  fetchAllFirestoreData,
+  getLocalDateKey,
+  recordUserLoginActivity,
+  touchUserLastActive,
+} from "./services/firestoreDb";
+import { hydrateDashboardFromNormalized } from "./utils/firestoreNormalization";
+import { isBootstrappedAdminEmail } from "./firebase";
 
 const PUBLIC_VIEWER_SESSION = {
   name: "RADAR User",
@@ -31,26 +34,29 @@ export default function App() {
   const {
     firebaseUser,
     isAuthReady,
-    isAuthorizedFirebase,
     firestoreDataset,
     firestoreAccessRules,
     disconnectGoogle,
   } = useFirebase();
-  const [showAdminLoginModal, setShowAdminLoginModal] = useState(false);
+  const [midnightLogoutNotice, setMidnightLogoutNotice] = useState<string | null>(null);
   const [userData, setUserData] = useState<any>(() => {
     try {
+      const savedDate = localStorage.getItem("radar_session_date");
+      if (savedDate && savedDate !== getLocalDateKey()) {
+        localStorage.removeItem("radar_user_session");
+        localStorage.removeItem("radar_session_date");
+        clearLoginActivityThrottle();
+        return PUBLIC_VIEWER_SESSION;
+      }
       const session = localStorage.getItem("radar_user_session");
       if (session) {
         const parsed = JSON.parse(session);
-        const u = String(parsed?.user || parsed?.email || "").trim().toLowerCase();
-        if (u === "adityahead" || u === "adityaheadoffice") {
-          localStorage.removeItem("radar_user_session");
-          return PUBLIC_VIEWER_SESSION;
-        }
-        if (isBootstrappedAdminEmail(parsed?.email || parsed?.user)) {
+        const u = String(parsed?.user || "").trim();
+        if (parsed && !parsed.isPublic && u && !isBootstrappedAdminEmail(u)) {
           return { ...parsed, isPublic: false };
         }
         localStorage.removeItem("radar_user_session");
+        localStorage.removeItem("radar_session_date");
       }
     } catch (e) {
       console.error("Failed to load user session", e);
@@ -102,7 +108,7 @@ export default function App() {
   const isSoleAdmin = Boolean(
     userData &&
       !userData.isPublic &&
-      isBootstrappedAdminEmail(userData.email || userData.user),
+      cleanForMatch(userData.position || "") === "admin",
   );
 
   const normalizedPosition = useMemo(() => {
@@ -131,19 +137,30 @@ export default function App() {
     }
   }, [firestoreAccessRules]);
 
-  const handleLoginState = (session: any) => {
+  const handleLoginState = useCallback((session: any) => {
     try {
       if (session && !session.isPublic) {
-        const adminSession = { ...session, isPublic: false };
-        localStorage.setItem("radar_user_session", JSON.stringify(adminSession));
+        const empSession = { ...session, isPublic: false };
+        localStorage.setItem("radar_user_session", JSON.stringify(empSession));
+        localStorage.setItem("radar_session_date", getLocalDateKey());
         localStorage.removeItem("radar_logged_out");
+        setMidnightLogoutNotice(null);
         setActiveTab("overview");
         setFilterBelowCrop("All");
-        setUserData(adminSession);
-        setShowAdminLoginModal(false);
+        setUserData(empSession);
+        void recordUserLoginActivity({
+          user: firebaseUser,
+          docIdHint: empSession.doc_id || empSession.user,
+          userKey: String(empSession.user || empSession.name || "user"),
+          displayName: String(empSession.name || empSession.user || "User"),
+          position: String(empSession.position || "Business Solution"),
+          divisionGroup: String(empSession.group || empSession.division || "All"),
+          loginMethod: "credential",
+        });
         return;
       } else {
         localStorage.removeItem("radar_user_session");
+        localStorage.removeItem("radar_session_date");
         localStorage.setItem("radar_logged_out", "true");
         setActiveTab("overview");
         setFilterBelowCrop("All");
@@ -152,10 +169,11 @@ export default function App() {
       console.error("Failed to save user session", e);
     }
     setUserData(PUBLIC_VIEWER_SESSION);
-  };
+  }, [firebaseUser]);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback((options?: { reason?: "midnight" | "manual" }) => {
     handleLoginState(null);
+    clearLoginActivityThrottle();
     disconnectGoogle().catch(() => {});
     try {
       localStorage.removeItem("appAccessRules");
@@ -167,7 +185,12 @@ export default function App() {
         ? { ...firestoreAccessRules }
         : { ...DEFAULT_ACCESS_RULES },
     );
-  };
+    if (options?.reason === "midnight") {
+      setMidnightLogoutNotice(
+        "Sesi Anda telah otomatis logout pada pukul 00:00 (pergantian hari). Silakan pilih kembali User ID Anda.",
+      );
+    }
+  }, [handleLoginState, disconnectGoogle, firestoreAccessRules]);
 
   const tabPermissions = useMemo(() => {
     if (!userData || userData.isPublic || isSoleAdmin) {
@@ -275,39 +298,65 @@ export default function App() {
 
   const handleUserLogin = async (userVal: string, passVal: string) => {
     try {
-      const cleanUser = cleanForMatch(userVal);
-      if (!cleanUser) {
-        return { success: false, error: "Username wajib diisi." };
+      const rawUser = String(userVal || "").trim().toLowerCase();
+      const rawPass = String(passVal || "").trim();
+      if (!rawUser || !rawPass) {
+        return { success: false, error: "Username dan password wajib diisi." };
       }
+
+      const resolveMatchFromDataset = (ds: any) => {
+        const hydrated = hydrateDashboardFromNormalized(ds);
+        const emp = hydrated.employees.find(
+          (e: any) => String(e.user || "").trim().toLowerCase() === rawUser,
+        );
+        if (!emp) return { emp: null, dbPassword: "" };
+        let resolvedPwd = String(emp.password || "123").trim();
+        if (!emp.hasFirestorePassword) {
+          try {
+            const savedMap = JSON.parse(localStorage.getItem("radar_emp_passwords") || "{}");
+            const localOverride =
+              savedMap[emp.doc_id] ||
+              savedMap[String(emp.user || "").toLowerCase()] ||
+              savedMap[cleanForMatch(emp.name || "")];
+            if (localOverride) resolvedPwd = String(localOverride).trim();
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return { emp, dbPassword: resolvedPwd };
+      };
 
       let activeDataset = firestoreDataset;
       let activeRules = firestoreAccessRules;
-      if (!activeDataset || activeDataset.employees.length === 0) {
-        const fsData = await fetchAllFirestoreData(firebaseUser);
+      let matched =
+        activeDataset && activeDataset.employees.length > 0
+          ? resolveMatchFromDataset(activeDataset)
+          : { emp: null, dbPassword: "" };
+
+      if (!matched.emp || rawPass !== matched.dbPassword) {
+        const fsData = await fetchAllFirestoreData(firebaseUser, { forceFull: true });
         activeDataset = fsData.dataset;
         if (fsData.accessRules && Object.keys(fsData.accessRules).length > 0) {
           activeRules = fsData.accessRules;
         }
+        matched = resolveMatchFromDataset(activeDataset);
       }
 
-      const hydrated = hydrateDashboardFromNormalized(activeDataset);
-      const matchedEmp = hydrated.employees.find(
-        (e: any) =>
-          cleanForMatch(e.user) === cleanUser ||
-          cleanForMatch(e.name) === cleanUser ||
-          cleanForMatch(e.doc_id) === cleanUser,
-      );
-
+      const matchedEmp = matched.emp;
       if (!matchedEmp) {
-        return { success: false, error: "Username tidak ditemukan di Firestore." };
+        return { success: false, error: "Username tidak terdaftar di tabel employee." };
       }
 
-      const dbPassword = String(matchedEmp.password || "123").trim();
-      if (String(passVal || "").trim() !== dbPassword) {
+      if (String(matchedEmp.status || "Aktif").toLowerCase().includes("non")) {
+        return { success: false, error: "Akun employee ini berstatus Nonaktif." };
+      }
+
+      if (rawPass !== matched.dbPassword) {
         return { success: false, error: "Password salah." };
       }
 
-      const profile: any = { ...matchedEmp };
+      const profile: any = { ...matchedEmp, isPublic: false };
+      const cleanUser = cleanForMatch(rawUser);
       const isBA =
         cleanUser === "adityawiratama" ||
         cleanUser === "aditya" ||
@@ -332,7 +381,7 @@ export default function App() {
       return { success: true };
     } catch (e) {
       console.warn("Firestore login error:", e);
-      return { success: false, error: "Gagal mengambil profil karyawan dari Firestore." };
+      return { success: false, error: "Gagal memverifikasi akun employee dari Firestore." };
     }
   };
 
@@ -342,50 +391,148 @@ export default function App() {
   useEffect(() => {
     if (!isAuthReady) return;
 
-    if (isAuthorizedFirebase && firebaseUser) {
-      const emailLower = String(
-        firebaseUser.email || BOOTSTRAPPED_ADMIN_EMAIL,
-      ).toLowerCase();
-      setShowAdminLoginModal(false);
-      const currentUser = userDataRef.current;
-      const alreadyAdmin =
-        currentUser &&
-        !currentUser.isPublic &&
-        isBootstrappedAdminEmail(currentUser.email || currentUser.user);
-      if (!alreadyAdmin) {
-        const session = {
-          name: firebaseUser.displayName || "Admin Villatama",
-          position: "Business Analyst",
-          division: "All",
-          group: "All",
-          reportTo: "-",
-          office: "Head Office",
-          area: "Head Office",
-          user: emailLower,
-          email: emailLower,
-          level: "5",
-          isPublic: false,
-        };
-        try {
-          localStorage.setItem("radar_user_session", JSON.stringify(session));
-          localStorage.removeItem("radar_logged_out");
-        } catch {
-          // ignore storage quota
-        }
-        setUserData(session);
-        setActiveTab("overview");
-      }
-    } else {
+    let savedDate = "";
+    try {
+      savedDate = localStorage.getItem("radar_session_date") || "";
+    } catch {
+      savedDate = "";
+    }
+    const todayKey = getLocalDateKey();
+    const isExpiredPrevDay = Boolean(savedDate && savedDate !== todayKey);
+
+    if (isExpiredPrevDay) {
       try {
         localStorage.removeItem("radar_user_session");
+        localStorage.removeItem("radar_session_date");
       } catch {
         // ignore storage quota
       }
+      clearLoginActivityThrottle();
+      disconnectGoogle().catch(() => {});
       setUserData(PUBLIC_VIEWER_SESSION);
+      setMidnightLogoutNotice(
+        "Sesi hari sebelumnya telah otomatis logout pada pukul 00:00. Silakan pilih kembali User ID Anda.",
+      );
+      setIsCheckingSession(false);
+      return;
+    }
+
+    const currentUser = userDataRef.current;
+    if (currentUser && !currentUser.isPublic) {
+      try {
+        localStorage.setItem("radar_session_date", todayKey);
+      } catch {
+        // ignore storage quota
+      }
     }
 
     setIsCheckingSession(false);
-  }, [isAuthReady, isAuthorizedFirebase, firebaseUser]);
+  }, [isAuthReady, disconnectGoogle]);
+
+  // Auto-logout otomatis tepat jam 00:00 (pergantian hari lokal)
+  const activeSessionDateRef = useRef<string>(getLocalDateKey());
+  useEffect(() => {
+    let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const performMidnightCheck = () => {
+      const todayKey = getLocalDateKey();
+      let savedDate = "";
+      try {
+        savedDate = localStorage.getItem("radar_session_date") || "";
+      } catch {
+        savedDate = "";
+      }
+
+      const dayChanged = todayKey !== activeSessionDateRef.current;
+      const storedExpired = Boolean(savedDate && savedDate !== todayKey);
+
+      if (dayChanged || storedExpired) {
+        activeSessionDateRef.current = todayKey;
+        const currentUser = userDataRef.current;
+        if (currentUser && !currentUser.isPublic) {
+          handleLogout({ reason: "midnight" });
+        } else {
+          try {
+            localStorage.removeItem("radar_session_date");
+          } catch {
+            // ignore
+          }
+          clearLoginActivityThrottle();
+        }
+        scheduleNextMidnight();
+      }
+    };
+
+    const scheduleNextMidnight = () => {
+      if (midnightTimer) clearTimeout(midnightTimer);
+      const now = new Date();
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        1,
+        0,
+      );
+      const ms = Math.max(1000, nextMidnight.getTime() - now.getTime());
+      midnightTimer = setTimeout(() => {
+        performMidnightCheck();
+      }, ms);
+    };
+
+    scheduleNextMidnight();
+    const intervalId = setInterval(performMidnightCheck, 60 * 1000);
+    const onResume = () => {
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+        performMidnightCheck();
+      }
+    };
+    window.addEventListener("focus", onResume);
+    document.addEventListener("visibilitychange", onResume);
+
+    return () => {
+      if (midnightTimer) clearTimeout(midnightTimer);
+      clearInterval(intervalId);
+      window.removeEventListener("focus", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+    };
+  }, [handleLogout]);
+
+  // Pencatat "terakhir aktif" (last_active_at) super hemat kuota (maks 1x write / 15 menit per user)
+  const lastActivityPingRef = useRef<number>(0);
+  useEffect(() => {
+    if (!userData || userData.isPublic) return;
+    const userKey = String(userData.user || userData.email || "").trim();
+    if (!userKey || userKey.toLowerCase() === "public") return;
+
+    const docIdHint =
+      userData.doc_id ||
+      (isBootstrappedAdminEmail(userData.email || userData.user)
+        ? `admin_${String(userData.email || userData.user).toLowerCase()}`
+        : userKey);
+
+    const pingActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityPingRef.current < 60 * 1000) return;
+      lastActivityPingRef.current = now;
+      void touchUserLastActive({ docIdHint, userKey });
+    };
+
+    pingActivity();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") pingActivity();
+    };
+    window.addEventListener("pointerdown", pingActivity, { passive: true });
+    window.addEventListener("keydown", pingActivity, { passive: true });
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      window.removeEventListener("pointerdown", pingActivity);
+      window.removeEventListener("keydown", pingActivity);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [userData]);
 
   if (isCheckingSession && !userData) {
     return (
@@ -662,7 +809,6 @@ export default function App() {
           userData={userData}
           activeTab={activeTab}
           onLogout={handleLogout}
-          onOpenAdminLogin={() => setShowAdminLoginModal(true)}
           onUserSwitch={handleUserLogin}
           setUserData={setUserData}
           setActiveTab={setActiveTab}
@@ -905,16 +1051,28 @@ export default function App() {
         </button>
       )}
 
-      {showAdminLoginModal && (
-        <div className="fixed inset-0 z-[120] overflow-y-auto animate-in fade-in duration-200">
-          <Login
-            onLogin={handleLoginState}
-            onClose={() => setShowAdminLoginModal(false)}
-          />
+      {midnightLogoutNotice && (
+        <div className="fixed top-4 right-4 z-[130] max-w-sm bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-4 py-3 shadow-xl flex items-start gap-2.5 text-xs font-medium">
+          <span className="material-symbols-outlined text-amber-600 text-[18px] shrink-0 mt-0.5">
+            schedule
+          </span>
+          <span className="flex-1 leading-relaxed">{midnightLogoutNotice}</span>
+          <button
+            type="button"
+            onClick={() => setMidnightLogoutNotice(null)}
+            className="text-amber-700 hover:text-amber-950 font-bold cursor-pointer shrink-0"
+            aria-label="Tutup notifikasi"
+          >
+            ✕
+          </button>
         </div>
       )}
     </div>
   ) : (
-    <Login onLogin={handleLoginState} />
+    <Login
+      onLogin={handleUserLogin}
+      notice={midnightLogoutNotice}
+      onDismissNotice={() => setMidnightLogoutNotice(null)}
+    />
   );
 }

@@ -1,7 +1,7 @@
-import React, { useState, useMemo, useCallback, useEffect } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { cleanForMatch, extractExpFromLot, getValidCategory } from "../../utils/formatters";
 import { checkIsBusinessAnalyst, normalizePosition } from "../../utils/hierarchy";
-import { MONTH_KEYS } from "../../utils/constants";
+import { formatShortMonthLabel, MONTH_KEYS } from "../../utils/constants";
 import { PartnerEditModal } from "../modals/PartnerEditModal";
 import { PartnerDeleteModal } from "../modals/PartnerDeleteModal";
 import { EmployeeEditModal } from "../modals/EmployeeEditModal";
@@ -49,7 +49,11 @@ import {
   bulkUpdatePartnersFirestore,
   bulkUpdateWeeklyCommitmentsFirestore,
   carryoverOpnameLogsMonthFirestore,
+  deleteLoginLogDocsFirestore,
+  fetchLoginLogsFirestore,
+  getLocalDateKey,
   saveUploadedDrToFirestore,
+  type LoginLogFsDoc,
 } from "../../services/firestoreDb";
 import firestoreRulesText from "../../../firestore.rules?raw";
 
@@ -98,6 +102,11 @@ export interface TempTabProps {
   onRefreshDatabase?: () => Promise<void>;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  filterBelowMonth?: string;
+  setFilterBelowMonth?: (month: string) => void;
+  monthOptions?: string[];
+  isLiveStressActive?: boolean;
+  onTriggerSimulasi200Users?: () => void;
 }
 
 type CollectionKey =
@@ -107,7 +116,8 @@ type CollectionKey =
   | "hybrids"
   | "partners"
   | "employees"
-  | "weekly_commitments";
+  | "weekly_commitments"
+  | "login_logs";
 
 const padId = (prefix: string, num: number, len = 3) =>
   `${prefix}-${String(num).padStart(len, "0")}`;
@@ -207,7 +217,35 @@ export const TempTab: React.FC<TempTabProps> = ({
   isActionLoading = false,
   isFullscreen = false,
   onToggleFullscreen,
+  filterBelowMonth = "All",
+  setFilterBelowMonth,
+  monthOptions = [],
+  isLiveStressActive = false,
+  onTriggerSimulasi200Users,
 }) => {
+  const [isMonthDropdownOpen, setIsMonthDropdownOpen] = useState(false);
+  const monthDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isMonthDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        monthDropdownRef.current &&
+        !monthDropdownRef.current.contains(e.target as Node)
+      ) {
+        setIsMonthDropdownOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsMonthDropdownOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [isMonthDropdownOpen]);
   const [activeCollection, setActiveCollection] = useState<CollectionKey>("opname_logs");
   const [viewMode, setViewMode] = useState<"table" | "json">("table");
   const isGlobalBa = useMemo(() => checkIsBusinessAnalyst(userData), [userData]);
@@ -283,6 +321,31 @@ export const TempTab: React.FC<TempTabProps> = ({
   const [showRulesPanel, setShowRulesPanel] = useState(false);
   const [copiedRules, setCopiedRules] = useState(false);
 
+  const [loginLogsRows, setLoginLogsRows] = useState<LoginLogFsDoc[]>([]);
+  const [isLoadingLoginLogs, setIsLoadingLoginLogs] = useState(false);
+  const [loginLogsLoadedOnce, setLoginLogsLoadedOnce] = useState(false);
+  const [loginLogsRulesBlocked, setLoginLogsRulesBlocked] = useState(false);
+  const [loginLogsFromLocal, setLoginLogsFromLocal] = useState(false);
+
+  const loadLoginLogs = useCallback(async () => {
+    setIsLoadingLoginLogs(true);
+    try {
+      const res = await fetchLoginLogsFirestore(100);
+      setLoginLogsRows(res.logs);
+      setLoginLogsRulesBlocked(res.rulesBlocked);
+      setLoginLogsFromLocal(res.fromLocalFallback);
+      setLoginLogsLoadedOnce(true);
+    } finally {
+      setIsLoadingLoginLogs(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeCollection === "login_logs" && !loginLogsLoadedOnce && !isLoadingLoginLogs) {
+      void loadLoginLogs();
+    }
+  }, [activeCollection, loginLogsLoadedOnce, isLoadingLoginLogs, loadLoginLogs]);
+
   const mergedDrSales = useMemo(
     () => [...(drSalesData || []), ...uploadedDrRows],
     [drSalesData, uploadedDrRows],
@@ -346,7 +409,10 @@ export const TempTab: React.FC<TempTabProps> = ({
     setActiveCollection(col);
     setHeaderModal(null);
     setActiveIdTooltip(null);
-    setSortConfig({ field: col === "opname_logs" ? "partner_id" : "doc_id", dir: "asc" });
+    setSortConfig({
+      field: col === "opname_logs" ? "partner_id" : col === "login_logs" ? "last_active_at" : "doc_id",
+      dir: col === "login_logs" ? "desc" : "asc",
+    });
   };
 
   const setColumnSearch = (colKey: CollectionKey, field: string, val: string) => {
@@ -503,7 +569,8 @@ export const TempTab: React.FC<TempTabProps> = ({
             ? "All"
             : toStrictDivision(e.division_group || position);
         const uname = String(e.username || "").trim().toLowerCase();
-        const resolvedPwd = pwdMap[e.doc_id] || pwdMap[uname] || e._password || "123";
+        const fsPwd = (e as any).password ? String((e as any).password).trim() : "";
+        const resolvedPwd = fsPwd || e._password || pwdMap[e.doc_id] || pwdMap[uname] || "123";
         const matchedRaw = rawById.get(e.doc_id) || {
           doc_id: e.doc_id,
           name: e.full_name,
@@ -1808,6 +1875,66 @@ export const TempTab: React.FC<TempTabProps> = ({
     };
   }, [partnersCol, employeesCol, weeklyCommitmentsCol]);
 
+  const loginMethodLabel = useCallback((m: string) => {
+    if (m === "google_admin") return "Google Admin";
+    if (m === "role_shortcut") return "Shortcut Role";
+    if (m === "credential") return "Login Akun";
+    return "Pilih User ID";
+  }, []);
+
+  const scopedLoginLogsBase = useMemo(() => {
+    const base =
+      effectiveDivision === "All"
+        ? loginLogsRows
+        : loginLogsRows.filter(
+            (r) => r.division_group === effectiveDivision || r.division_group === "All",
+          );
+    const todayKey = getLocalDateKey();
+    const nowMs = Date.now();
+    return base.map((r) => {
+      const effectiveActiveIso = r.last_active_at || r.last_login_at || null;
+      const createdIso = r.created_at || r.last_login_at || effectiveActiveIso;
+      const count = Math.max(1, Number(r.login_count || 1));
+      const createdMs = createdIso ? new Date(createdIso).getTime() : NaN;
+      const endMs = effectiveActiveIso ? new Date(effectiveActiveIso).getTime() : nowMs;
+      const spanDays =
+        Number.isFinite(createdMs) && Number.isFinite(endMs)
+          ? Math.max(1, Math.floor((endMs - createdMs) / 86400000) + 1)
+          : 1;
+      const perWeek = Number(((count / Math.max(1, spanDays)) * 7).toFixed(1));
+      const frequency_label =
+        count === 1
+          ? "Baru 1x"
+          : count >= 10 || perWeek >= 5
+            ? "Sangat Sering"
+            : count >= 4 || perWeek >= 2
+              ? "Rutin"
+              : "Kadang";
+      const frequency_detail =
+        count === 1
+          ? "Login perdana"
+          : spanDays <= 1
+            ? `${count}x hari ini`
+            : `~${perWeek.toLocaleString("id-ID")}x/mgg · ${spanDays} hari`;
+      const is_active_today = effectiveActiveIso
+        ? getLocalDateKey(new Date(effectiveActiveIso)) === todayKey
+        : false;
+      return {
+        ...r,
+        last_active_at: effectiveActiveIso,
+        login_method_label: loginMethodLabel(r.login_method),
+        frequency_label,
+        frequency_detail,
+        is_active_today,
+      };
+    });
+  }, [loginLogsRows, effectiveDivision, loginMethodLabel]);
+
+  const filteredLoginLogs = useMemo(
+    () => filterAndSortDocs(scopedLoginLogsBase, "login_logs"),
+    [scopedLoginLogsBase, filterAndSortDocs],
+  );
+
   const activeTotalRows = useMemo(() => {
     if (activeCollection === "opname_logs") return filteredLogs.length;
     if (activeCollection === "weekly_partner_reports") return filteredWeeklyReports.length;
@@ -1815,6 +1942,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     if (activeCollection === "hybrids") return filteredHybrids.length;
     if (activeCollection === "partners") return filteredPartners.length;
     if (activeCollection === "weekly_commitments") return filteredCommitments.length;
+    if (activeCollection === "login_logs") return filteredLoginLogs.length;
     return filteredEmployees.length;
   }, [
     activeCollection,
@@ -1824,6 +1952,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     filteredHybrids.length,
     filteredPartners.length,
     filteredCommitments.length,
+    filteredLoginLogs.length,
     filteredEmployees.length,
   ]);
 
@@ -1876,6 +2005,10 @@ export const TempTab: React.FC<TempTabProps> = ({
     () => filteredWeeklyReports.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     [filteredWeeklyReports, currentPage, pageSize],
   );
+  const paginatedLoginLogs = useMemo(
+    () => filteredLoginLogs.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [filteredLoginLogs, currentPage, pageSize],
+  );
 
   const headerModalUniqueEntries = useMemo(() => {
     if (!headerModal) return [];
@@ -1887,6 +2020,7 @@ export const TempTab: React.FC<TempTabProps> = ({
       partners: scopedPartnersBase,
       employees: scopedEmployeesBase,
       weekly_commitments: scopedCommitmentsBase,
+      login_logs: scopedLoginLogsBase,
     };
     const baseRows = baseByCol[headerModal.colKey] || [];
     const peerFilteredRows = filterAndSortDocs(baseRows, headerModal.colKey, headerModal.field);
@@ -1923,6 +2057,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     scopedPartnersBase,
     scopedEmployeesBase,
     scopedCommitmentsBase,
+    scopedLoginLogsBase,
     filterAndSortDocs,
     getFieldUniqueTokens,
     idInfoMap,
@@ -1965,6 +2100,7 @@ export const TempTab: React.FC<TempTabProps> = ({
           actual_w4: c.actual_w4,
         })),
       ),
+      login_logs: toDocMap(loginLogsRows),
     };
   }, [
     opnameLogsCol,
@@ -1974,6 +2110,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     partnersCol,
     employeesCol,
     weeklyCommitmentsCol,
+    loginLogsRows,
   ]);
 
   const handleExportFirebaseJson = () => {
@@ -2260,6 +2397,12 @@ export const TempTab: React.FC<TempTabProps> = ({
       pk: "doc_id (CMT-xxx)",
       fks: "Area · Crops · Hybrid · Bulan · Actual W1–W4",
     },
+    {
+      key: "login_logs",
+      count: loginLogsLoadedOnce ? filteredLoginLogs.length : 0,
+      pk: "doc_id (login_xxx)",
+      fks: "1 dok/user · Cooldown 30 mnt · Lazy Load",
+    },
   ];
 
   const [inlineDrafts, setInlineDrafts] = useState<Record<CollectionKey, any[]>>({
@@ -2270,6 +2413,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     partners: [],
     employees: [],
     weekly_commitments: [],
+    login_logs: [],
   });
   const [isSavingBulkDrafts, setIsSavingBulkDrafts] = useState(false);
   const [bulkDraftError, setBulkDraftError] = useState<string | null>(null);
@@ -2842,6 +2986,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     partners: {},
     employees: {},
     weekly_commitments: {},
+    login_logs: {},
   });
   const [selectedRowIds, setSelectedRowIds] = useState<Record<CollectionKey, string[]>>({
     opname_logs: [],
@@ -2851,6 +2996,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     partners: [],
     employees: [],
     weekly_commitments: [],
+    login_logs: [],
   });
   const [isSavingEdits, setIsSavingEdits] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
@@ -4157,6 +4303,17 @@ export const TempTab: React.FC<TempTabProps> = ({
     setIsDeletingRows(true);
     setEditError(null);
     try {
+      if (colKey === "login_logs") {
+        await deleteLoginLogDocsFirestore(docIds);
+        setLoginLogsRows((prev) => prev.filter((r) => !docIds.includes(r.doc_id)));
+        setSelectedRowIds((prev) => ({
+          ...prev,
+          login_logs: prev.login_logs.filter((id) => !docIds.includes(id)),
+        }));
+        setDeleteConfirm(null);
+        showToast(`${docIds.length} riwayat login berhasil dihapus.`);
+        return;
+      }
       const deletedCount = await bulkDeleteCollectionDocsFirestore(colKey, docIds, firebaseUser);
       removeLocalFirestoreDocs(colKey, docIds);
       setSelectedRowIds((prev) => ({
@@ -4352,6 +4509,119 @@ export const TempTab: React.FC<TempTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            {setFilterBelowMonth && (
+              <div className="relative shrink-0" ref={monthDropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsMonthDropdownOpen((prev) => !prev)}
+                  aria-expanded={isMonthDropdownOpen}
+                  aria-haspopup="listbox"
+                  className={`h-9 px-3 gap-1.5 inline-flex items-center justify-center rounded-xl border text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 shadow-2xs ${
+                    filterBelowMonth && filterBelowMonth !== "All"
+                      ? "bg-[#154be2] text-white border-[#154be2]"
+                      : "bg-white hover:bg-[#f4f2ff] border-[#e0e0fa] text-[#181a2c]"
+                  }`}
+                  title={
+                    filterBelowMonth && filterBelowMonth !== "All"
+                      ? `Filter Bulan Aktif: ${filterBelowMonth}`
+                      : "Pilih Bulan untuk menyesuaikan data seluruh dashboard"
+                  }
+                >
+                  <span
+                    className={`material-symbols-outlined text-[15px] ${
+                      filterBelowMonth && filterBelowMonth !== "All"
+                        ? "text-white"
+                        : "text-[#154be2]"
+                    }`}
+                  >
+                    calendar_month
+                  </span>
+                  <span>Month: {formatShortMonthLabel(filterBelowMonth)}</span>
+                  <span className="material-symbols-outlined text-[15px] opacity-80">
+                    {isMonthDropdownOpen ? "expand_less" : "expand_more"}
+                  </span>
+                </button>
+
+                {isMonthDropdownOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Pilih Bulan"
+                    className="absolute left-0 lg:left-auto lg:right-0 mt-1.5 w-56 bg-white border border-[#e0e0fa] rounded-2xl shadow-2xl p-1.5 z-[115] text-[#181a2c] max-h-80 overflow-y-auto custom-scrollbar"
+                  >
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={filterBelowMonth === "All"}
+                      onClick={() => {
+                        setFilterBelowMonth("All");
+                        setIsMonthDropdownOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                        filterBelowMonth === "All"
+                          ? "bg-[#eef2ff] text-[#154be2]"
+                          : "text-[#181a2c] hover:bg-[#f6f7ff]"
+                      }`}
+                    >
+                      <span>Semua Bulan</span>
+                      {filterBelowMonth === "All" && (
+                        <span className="material-symbols-outlined text-[15px] text-[#154be2]">
+                          check
+                        </span>
+                      )}
+                    </button>
+                    <div className="my-1 border-t border-[#eff0fc]" />
+                    {monthOptions.map((monthLabel: string) => {
+                      const isActive = filterBelowMonth === monthLabel;
+                      return (
+                        <button
+                          key={monthLabel}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          onClick={() => {
+                            setFilterBelowMonth(monthLabel);
+                            setIsMonthDropdownOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                            isActive
+                              ? "bg-[#eef2ff] text-[#154be2] font-bold"
+                              : "text-[#343852] hover:bg-[#f6f7ff]"
+                          }`}
+                        >
+                          <span>{monthLabel}</span>
+                          {isActive && (
+                            <span className="material-symbols-outlined text-[15px] text-[#154be2]">
+                              check
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {onTriggerSimulasi200Users && (
+              <button
+                type="button"
+                onClick={onTriggerSimulasi200Users}
+                className={`h-9 px-3 gap-1.5 inline-flex items-center justify-center rounded-xl border shadow-2xs text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  isLiveStressActive
+                    ? "bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-400"
+                    : "bg-white hover:bg-[#eef2ff] text-[#154be2] border-[#cfd8ff]"
+                }`}
+                title="Simulasi 200 pengguna bersamaan dalam mode ringan & hemat kuota"
+              >
+                <span className="material-symbols-outlined text-[16px]">
+                  {isLiveStressActive ? "bolt" : "speed"}
+                </span>
+                <span>
+                  {isLiveStressActive ? "Simulasi 200 User Aktif" : "Simulasi 200 User"}
+                </span>
+              </button>
+            )}
+
             {pendingOfflineCount > 0 && isOnline && (
               <button
                 type="button"
@@ -4582,7 +4852,7 @@ export const TempTab: React.FC<TempTabProps> = ({
             </button>
           </div>
 
-          {activeCollection !== "weekly_partner_reports" && (
+          {activeCollection !== "weekly_partner_reports" && activeCollection !== "login_logs" && (
             <>
               <button
                 type="button"
@@ -4662,13 +4932,13 @@ export const TempTab: React.FC<TempTabProps> = ({
                   : "text-[#434655] hover:bg-[#f4f2ff] hover:text-[#181a2c]"
               }`}
             >
-              <span>{c.key}</span>
+              <span>{c.key === "login_logs" ? "login_logs" : c.key}</span>
               <span
                 className={`text-[10px] px-1.5 py-0.2 rounded ${
                   activeCollection === c.key ? "bg-white/20 text-white" : "bg-[#f4f2ff] text-[#747687]"
                 }`}
               >
-                {c.count}
+                {c.key === "login_logs" && !loginLogsLoadedOnce ? "Lazy" : c.count}
               </span>
             </button>
           ))}
@@ -4859,7 +5129,7 @@ export const TempTab: React.FC<TempTabProps> = ({
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {activeSelectedIds.length > 0 && (
                   <>
-                    {activeCollection !== "weekly_partner_reports" && (
+                    {activeCollection !== "weekly_partner_reports" && activeCollection !== "login_logs" && (
                       <button
                         type="button"
                         onClick={() => {
@@ -8144,6 +8414,240 @@ export const TempTab: React.FC<TempTabProps> = ({
                   )}
                 </tbody>
               </table>
+            )}
+
+            {/* 8. login_logs (Pencatatan Login User Ringan: 1 Dokumen/User, Lazy-Load) */}
+            {activeCollection === "login_logs" && (
+              <div>
+                <div className="px-4 py-3 bg-[#f4f2ff]/60 border-b border-[#e0e0fa] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 font-sans">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[11px]">
+                      <span className="material-symbols-outlined text-[14px]">bolt</span>
+                      Hemat Kuota: 1 dok/user · Aktif maks. 1x/15 mnt · Lazy Load
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold text-[11px]">
+                      <span className="material-symbols-outlined text-[14px]">bedtime</span>
+                      Auto-Logout 00:00
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-white border border-[#e0e0fa] text-[#181a2c] text-[11px] font-semibold">
+                      User Tercatat: <strong>{filteredLoginLogs.length}</strong>
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-white border border-[#e0e0fa] text-[#181a2c] text-[11px] font-semibold">
+                      Aktif Hari Ini:{" "}
+                      <strong className="text-emerald-700">
+                        {filteredLoginLogs.filter((r) => r.is_active_today).length}
+                      </strong>
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-white border border-[#e0e0fa] text-[#181a2c] text-[11px] font-semibold">
+                      Total Login:{" "}
+                      <strong>
+                        {filteredLoginLogs.reduce((acc, r) => acc + Number(r.login_count || 0), 0)}
+                      </strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isLoadingLoginLogs}
+                      onClick={() => void loadLoginLogs()}
+                      className="h-8 px-3 rounded-lg bg-white border border-[#e0e0fa] hover:bg-[#eef2ff] text-[#154be2] font-mono text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <span
+                        className={`material-symbols-outlined text-[15px] ${
+                          isLoadingLoginLogs ? "animate-spin" : ""
+                        }`}
+                      >
+                        refresh
+                      </span>
+                      {isLoadingLoginLogs ? "Memuat..." : "Muat Ulang Log"}
+                    </button>
+                  </div>
+                </div>
+
+                {(loginLogsRulesBlocked || loginLogsFromLocal) && (
+                  <div className="mx-4 mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-sans">
+                    <span>
+                      {loginLogsRulesBlocked
+                        ? "Koleksi login_logs belum diaktifkan pada Firestore Rules di Firebase Console. Sementara menampilkan cache lokal perangkat."
+                        : "Menampilkan data dari cache lokal perangkat (offline / cadangan lokal)."}
+                    </span>
+                    {loginLogsRulesBlocked && (
+                      <button
+                        type="button"
+                        onClick={handleCopyFirestoreRules}
+                        className="h-7 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0"
+                      >
+                        Copy Rules Terbaru
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <table className="w-full text-left border-collapse text-xs font-mono">
+                  <thead>
+                    <tr className="border-b border-[#e0e0fa] bg-[#fbf8ff] text-[#434655] uppercase text-[10.5px]">
+                      <th className="py-2.5 px-3 w-8 text-center">
+                        <input
+                          type="checkbox"
+                          checked={
+                            paginatedLoginLogs.length > 0 &&
+                            paginatedLoginLogs.every((r) =>
+                              selectedRowIds.login_logs.includes(r.doc_id),
+                            )
+                          }
+                          onChange={() =>
+                            handleToggleSelectAllVisible(
+                              "login_logs",
+                              paginatedLoginLogs.map((r) => r.doc_id),
+                            )
+                          }
+                          className="cursor-pointer accent-primary"
+                          title="Pilih semua baris di halaman ini"
+                        />
+                      </th>
+                      {renderHeaderCell("login_logs", "user_key", "user / email")}
+                      {renderHeaderCell("login_logs", "display_name", "nama user")}
+                      {renderHeaderCell("login_logs", "position", "jabatan")}
+                      {renderHeaderCell("login_logs", "division_group", "divisi")}
+                      {renderHeaderCell("login_logs", "login_method_label", "metode")}
+                      {renderHeaderCell("login_logs", "login_count", "total login", "right")}
+                      {renderHeaderCell("login_logs", "frequency_label", "frekuensi")}
+                      {renderHeaderCell("login_logs", "last_login_at", "login terakhir")}
+                      {renderHeaderCell("login_logs", "last_active_at", "terakhir aktif")}
+                      <th className="py-2.5 px-3 text-right">aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#f1f0fa]">
+                    {paginatedLoginLogs.map((r) => {
+                      const isChecked = selectedRowIds.login_logs.includes(r.doc_id);
+                      const formatIdTime = (iso?: string | null) =>
+                        iso
+                          ? new Date(iso).toLocaleString("id-ID", {
+                              day: "2-digit",
+                              month: "short",
+                              year: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })
+                          : "—";
+                      const formattedLoginTime = formatIdTime(r.last_login_at);
+                      const activeIso = r.last_active_at || r.last_login_at;
+                      const formattedActiveTime = formatIdTime(activeIso);
+                      const activeMs = activeIso ? new Date(activeIso).getTime() : NaN;
+                      const diffMin = Number.isFinite(activeMs)
+                        ? Math.max(0, Math.floor((Date.now() - activeMs) / 60000))
+                        : null;
+                      const relativeActiveLabel =
+                        diffMin === null
+                          ? "—"
+                          : diffMin < 2
+                            ? "Baru saja"
+                            : diffMin < 60
+                              ? `${diffMin} mnt lalu`
+                              : diffMin < 1440
+                                ? `${Math.floor(diffMin / 60)} jam lalu`
+                                : `${Math.floor(diffMin / 1440)} hari lalu`;
+                      const isOnlineRecently = diffMin !== null && diffMin < 20;
+                      const freqBadgeClass =
+                        r.frequency_label === "Sangat Sering"
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                          : r.frequency_label === "Rutin"
+                            ? "bg-indigo-50 border-indigo-200 text-indigo-700"
+                            : r.frequency_label === "Kadang"
+                              ? "bg-amber-50 border-amber-200 text-amber-800"
+                              : "bg-slate-50 border-slate-200 text-slate-600";
+                      return (
+                        <tr
+                          key={r.doc_id}
+                          className={`hover:bg-[#f4f2ff]/40 ${
+                            isChecked ? "bg-indigo-50/40" : ""
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => handleToggleSelectRow("login_logs", r.doc_id)}
+                              className="cursor-pointer accent-primary"
+                            />
+                          </td>
+                          <td className="py-2.5 px-3 font-bold text-[#154be2]">{r.user_key}</td>
+                          <td className="py-2.5 px-3 font-sans font-semibold text-[#181a2c]">
+                            {r.display_name}
+                          </td>
+                          <td className="py-2.5 px-3 font-sans text-[#434655]">{r.position}</td>
+                          <td className="py-2.5 px-3 font-sans text-[#434655]">{r.division_group}</td>
+                          <td className="py-2.5 px-3 font-sans">
+                            <span className="px-2 py-0.5 rounded-md bg-[#f4f2ff] border border-[#e0e0fa] text-[#181a2c] text-[10.5px] font-semibold">
+                              {r.login_method_label}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-bold text-[#181a2c]">
+                            {Number(r.login_count || 1).toLocaleString("id-ID")}x
+                          </td>
+                          <td className="py-2.5 px-3 font-sans whitespace-nowrap">
+                            <div className="flex flex-col items-start gap-0.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${freqBadgeClass}`}
+                              >
+                                {r.frequency_label}
+                              </span>
+                              <span className="text-[10px] text-[#747687]">
+                                {r.frequency_detail}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-[#434655] whitespace-nowrap">
+                            {formattedLoginTime}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <div className="flex flex-col items-start gap-0.5">
+                              <span
+                                className={`font-sans text-[11px] font-bold ${
+                                  isOnlineRecently ? "text-emerald-700" : "text-[#181a2c]"
+                                }`}
+                              >
+                                {isOnlineRecently ? `Aktif · ${relativeActiveLabel}` : relativeActiveLabel}
+                              </span>
+                              <span className="text-[10px] text-[#747687]">
+                                {formattedActiveTime}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap font-sans">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRequestDeleteRows(
+                                  "login_logs",
+                                  [r.doc_id],
+                                  [`${r.display_name} (${r.user_key})`],
+                                )
+                              }
+                              className="px-2 py-0.5 rounded bg-red-50 hover:bg-red-100 text-red-600 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Del
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+
+                    {!isLoadingLoginLogs && paginatedLoginLogs.length === 0 && (
+                      <tr>
+                        <td colSpan={11} className="py-10 px-6 text-center font-sans">
+                          <p className="text-xs font-bold text-[#181a2c]">
+                            Belum ada aktivitas login user yang tercatat.
+                          </p>
+                          <p className="text-[11px] text-[#747687] mt-1">
+                            Log otomatis tercatat 1 dokumen per user saat memilih Role / User ID pada header.
+                          </p>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             )}
           </StickyHorizontalScroll>
 

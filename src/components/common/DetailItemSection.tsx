@@ -38,6 +38,7 @@ interface DetailItemSectionProps {
   rulesFingerprint?: string;
   isAuthorizedFirebase?: boolean;
   onConnectGoogle?: () => void;
+  embedded?: boolean;
 }
 
 export const DetailItemSection: React.FC<DetailItemSectionProps> = ({
@@ -64,6 +65,7 @@ export const DetailItemSection: React.FC<DetailItemSectionProps> = ({
   rulesFingerprint,
   isAuthorizedFirebase,
   onConnectGoogle,
+  embedded = false,
 }) => {
   const getConditionBadge = (cond: any) => {
     const condition = String(cond).toLowerCase();
@@ -117,10 +119,18 @@ export const DetailItemSection: React.FC<DetailItemSectionProps> = ({
 
   return (
     <div
-      className={`-mx-5 overflow-hidden rounded-[48px] pt-6 px-5 pb-6 mb-8 border font-sans mt-8 relative transition-colors duration-300 ${
+      className={`${
+        embedded
+          ? "overflow-hidden rounded-[20px] p-4 sm:p-5 border font-sans relative transition-colors duration-300"
+          : "-mx-5 overflow-hidden rounded-[48px] pt-6 px-5 pb-6 mb-8 border font-sans mt-8 relative transition-colors duration-300"
+      } ${
         hasPendingChanges
-          ? "bg-amber-50 border-amber-300 shadow-[0_8px_40px_rgba(217,119,6,0.22)]"
-          : "bg-white border-[#edecff] shadow-[0_4px_44px_rgba(24,26,44,0.15)]"
+          ? embedded
+            ? "bg-amber-50 border-amber-300 shadow-[0_6px_20px_rgba(217,119,6,0.12)]"
+            : "bg-amber-50 border-amber-300 shadow-[0_8px_40px_rgba(217,119,6,0.22)]"
+          : embedded
+            ? "bg-white border-[#e6e7f7] shadow-[0_4px_18px_rgba(24,26,44,0.05)]"
+            : "bg-white border-[#edecff] shadow-[0_4px_44px_rgba(24,26,44,0.15)]"
       }`}
     >
       <div className={`flex justify-between items-start ${hasPendingChanges ? "mb-4" : "mb-6"}`}>
@@ -389,18 +399,6 @@ export const DetailItemSection: React.FC<DetailItemSectionProps> = ({
                   </span>
                   Buka Console Rules
                 </a>
-              )}
-              {!isAuthorizedFirebase && onConnectGoogle && (
-                <button
-                  type="button"
-                  onClick={onConnectGoogle}
-                  className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[13px]">
-                    login
-                  </span>
-                  Login Admin Google
-                </button>
               )}
               {hasChanges && (
                 <button

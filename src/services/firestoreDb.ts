@@ -10,6 +10,7 @@ import {
   increment,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -1331,6 +1332,7 @@ export async function migrateNormalizedDatasetToFirestore(
         province: clampStr(e.province, 80, "-"),
         area: clampStr(e.area, 80, "-"),
         status: e.status === "Nonaktif" ? "Nonaktif" : "Aktif",
+        password: clampStr((e as any).password || e._password || "123", 80, "123"),
         ownerUid,
       },
     });
@@ -1681,6 +1683,9 @@ export async function upsertEmployeeFirestore(
     province: clampStr(emp.province, 80, "-"),
     area: clampStr(emp.area, 80, "-"),
     status: emp.status === "Nonaktif" ? "Nonaktif" : "Aktif",
+    ...(emp.password !== undefined || emp._password !== undefined
+      ? { password: clampStr(emp.password || emp._password || "123", 80, "123") }
+      : {}),
   };
 
   let actualCreate = isCreate;
@@ -3242,6 +3247,7 @@ export async function ensureSuperUserAdityaFirestore(
       province: "Head Office",
       area: "Head Office",
       status: "Aktif",
+      password: "123",
     },
     true,
   );
@@ -3807,6 +3813,7 @@ export async function bulkAddEmployeesFirestore(
         province: clampStr(r.province, 80, "-"),
         area: clampStr(r.area || r.province, 80, "-"),
         status: "Aktif",
+        password: clampStr(r.password || "123", 80, "123"),
         ownerUid,
       },
     });
@@ -4282,6 +4289,9 @@ export async function bulkUpdateEmployeesFirestore(
         province: clampStr(r.province, 80, "-"),
         area: clampStr(r.area || r.province, 80, "-"),
         status: r.status === "Nonaktif" ? "Nonaktif" : "Aktif",
+        ...(r.password !== undefined
+          ? { password: clampStr(r.password || "123", 80, "123") }
+          : {}),
       },
     });
     updatedCreds.push({
@@ -5937,6 +5947,394 @@ export async function reconcileMonthEndPartnerHybridFirestore(
 
   return { reportDoc: updatedDoc, reconciliation };
 }
+
+export type LoginMethodType =
+  | "google_admin"
+  | "employee_selector"
+  | "role_shortcut"
+  | "credential";
+
+export interface LoginLogFsDoc {
+  doc_id: string;
+  user_key: string;
+  display_name: string;
+  position: string;
+  division_group: "Field Corn" | "Fresh Corn" | "Vegetables" | "All";
+  login_method: LoginMethodType;
+  login_count: number;
+  last_login_at: string | null;
+  last_active_at: string | null;
+  created_at?: string | null;
+  source?: "firestore" | "local";
+}
+
+export function getLocalDateKey(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+const LOGIN_LOG_COOLDOWN_MS = 30 * 60 * 1000;
+const ACTIVE_LOG_COOLDOWN_MS = 15 * 60 * 1000;
+const LOGIN_LOG_THROTTLE_KEY = `radar_login_throttle_v1_${firebaseConfig.projectId}_${firebaseConfig.firestoreDatabaseId || "default"}`;
+const ACTIVE_LOG_THROTTLE_KEY = `radar_active_throttle_v1_${firebaseConfig.projectId}_${firebaseConfig.firestoreDatabaseId || "default"}`;
+const LOCAL_LOGIN_LOGS_KEY = `radar_local_login_logs_v1_${firebaseConfig.projectId}_${firebaseConfig.firestoreDatabaseId || "default"}`;
+
+function readLocalLoginLogsMap(): Record<string, LoginLogFsDoc> {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(LOCAL_LOGIN_LOGS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalLoginLogsMap(map: Record<string, LoginLogFsDoc>): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const entries = Object.entries(map)
+      .sort((a, b) =>
+        String(b[1]?.last_active_at || b[1]?.last_login_at || "").localeCompare(
+          String(a[1]?.last_active_at || a[1]?.last_login_at || ""),
+        ),
+      )
+      .slice(0, 200);
+    localStorage.setItem(LOCAL_LOGIN_LOGS_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readThrottleMap(storageKey: string): Record<string, number> {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeThrottleTimestamp(storageKey: string, docId: string, ts: number): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const map = readThrottleMap(storageKey);
+    map[docId] = ts;
+    localStorage.setItem(storageKey, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearLoginActivityThrottle(): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.removeItem(LOGIN_LOG_THROTTLE_KEY);
+    localStorage.removeItem(ACTIVE_LOG_THROTTLE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function toIsoFromFsTs(val: any): string | null {
+  if (!val) return null;
+  if (typeof val === "string") return val;
+  if (typeof val?.toDate === "function") {
+    try {
+      return val.toDate().toISOString();
+    } catch {
+      return null;
+    }
+  }
+  if (typeof val?.seconds === "number") {
+    return new Date(val.seconds * 1000).toISOString();
+  }
+  return null;
+}
+
+function normalizeLoginDivision(raw?: string | null): "Field Corn" | "Fresh Corn" | "Vegetables" | "All" {
+  const s = String(raw || "").trim().toLowerCase();
+  if (!s || s === "all" || s === "semua") return "All";
+  return toStrictDivision(raw);
+}
+
+/**
+ * Mencatat login user dengan arsitektur super ringan:
+ * - 1 dokumen per user (doc_id deterministik) sehingga total dokumen tidak membengkak.
+ * - Cooldown 30 menit di hari yang sama (reset otomatis tiap pergantian hari 00:00 / logout).
+ * - Langsung updateDoc dengan increment(1) (0 read) lalu fallback setDoc bila dokumen belum ada.
+ */
+export async function recordUserLoginActivity(params: {
+  user: User | null;
+  docIdHint?: string;
+  userKey: string;
+  displayName: string;
+  position: string;
+  divisionGroup?: string | null;
+  loginMethod: LoginMethodType;
+  force?: boolean;
+}): Promise<void> {
+  const cleanKey = clampStr(params.userKey, 80);
+  if (!cleanKey || cleanKey.toLowerCase() === "public") return;
+
+  const docId = toValidDocId(
+    `login_${String(params.docIdHint || cleanKey).toLowerCase()}`,
+    "LOGIN_USER",
+  );
+  const displayName = clampStr(params.displayName, 120, cleanKey);
+  const position = clampStr(params.position, 100, "Business Solution");
+  const divisionGroup = normalizeLoginDivision(params.divisionGroup);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const throttleMap = readThrottleMap(LOGIN_LOG_THROTTLE_KEY);
+  const lastMs = Number(throttleMap[docId] || 0);
+  const isSameDay =
+    lastMs > 0 && getLocalDateKey(new Date(lastMs)) === getLocalDateKey(new Date(nowMs));
+  const withinCooldown =
+    !params.force && isSameDay && lastMs > 0 && nowMs - lastMs < LOGIN_LOG_COOLDOWN_MS;
+
+  const localMap = readLocalLoginLogsMap();
+  const prevLocal = localMap[docId];
+  localMap[docId] = {
+    doc_id: docId,
+    user_key: cleanKey,
+    display_name: displayName,
+    position,
+    division_group: divisionGroup,
+    login_method: params.loginMethod,
+    login_count: withinCooldown
+      ? Math.max(1, prevLocal?.login_count || 1)
+      : (prevLocal?.login_count || 0) + 1,
+    last_login_at: withinCooldown ? prevLocal?.last_login_at || nowIso : nowIso,
+    last_active_at: nowIso,
+    created_at: prevLocal?.created_at || nowIso,
+    source: prevLocal?.source || "local",
+  };
+  writeLocalLoginLogsMap(localMap);
+
+  if (withinCooldown) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
+  const docRef = doc(db, "login_logs", docId);
+  try {
+    await raceTimeout(
+      updateDoc(docRef, {
+        user_key: cleanKey,
+        display_name: displayName,
+        position,
+        division_group: divisionGroup,
+        login_method: params.loginMethod,
+        login_count: increment(1),
+        last_login_at: serverTimestamp(),
+        last_active_at: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      5000,
+      "Timeout update login log",
+    );
+    writeThrottleTimestamp(LOGIN_LOG_THROTTLE_KEY, docId, nowMs);
+    writeThrottleTimestamp(ACTIVE_LOG_THROTTLE_KEY, docId, nowMs);
+    localMap[docId] = { ...localMap[docId], source: "firestore" };
+    writeLocalLoginLogsMap(localMap);
+  } catch (err: any) {
+    const code = String(err?.code || "").toLowerCase();
+    const msg = String(err?.message || "").toLowerCase();
+    if (code === "not-found" || msg.includes("no document to update")) {
+      try {
+        const ownerUid = toValidDocId(params.user?.uid || "public", "public");
+        await raceTimeout(
+          setDoc(docRef, {
+            doc_id: docId,
+            user_key: cleanKey,
+            display_name: displayName,
+            position,
+            division_group: divisionGroup,
+            login_method: params.loginMethod,
+            login_count: 1,
+            last_login_at: serverTimestamp(),
+            last_active_at: serverTimestamp(),
+            ownerUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+          5000,
+          "Timeout create login log",
+        );
+        writeThrottleTimestamp(LOGIN_LOG_THROTTLE_KEY, docId, nowMs);
+        writeThrottleTimestamp(ACTIVE_LOG_THROTTLE_KEY, docId, nowMs);
+        localMap[docId] = { ...localMap[docId], login_count: 1, source: "firestore" };
+        writeLocalLoginLogsMap(localMap);
+      } catch {
+        // Fallback diam-diam ke cache lokal agar alur login user tidak terganggu
+      }
+    }
+    // Permission denied / offline / quota: tetap aman dengan fallback lokal
+  }
+}
+
+/**
+ * Memperbarui timestamp terakhir aktif user secara hemat kuota:
+ * - Cache lokal diperbarui instan (0 biaya).
+ * - Penulisan ke Firestore di-throttle maksimal 1x setiap 15 menit per user (0 read, 1 write kecil).
+ */
+export async function touchUserLastActive(params: {
+  docIdHint?: string;
+  userKey: string;
+  force?: boolean;
+}): Promise<void> {
+  const cleanKey = clampStr(params.userKey, 80);
+  if (!cleanKey || cleanKey.toLowerCase() === "public") return;
+
+  const docId = toValidDocId(
+    `login_${String(params.docIdHint || cleanKey).toLowerCase()}`,
+    "LOGIN_USER",
+  );
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const localMap = readLocalLoginLogsMap();
+  if (localMap[docId]) {
+    localMap[docId] = {
+      ...localMap[docId],
+      last_active_at: nowIso,
+    };
+    writeLocalLoginLogsMap(localMap);
+  }
+
+  const activeThrottle = readThrottleMap(ACTIVE_LOG_THROTTLE_KEY);
+  const lastActiveMs = Number(activeThrottle[docId] || 0);
+  if (!params.force && lastActiveMs > 0 && nowMs - lastActiveMs < ACTIVE_LOG_COOLDOWN_MS) {
+    return;
+  }
+
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
+  try {
+    await raceTimeout(
+      updateDoc(doc(db, "login_logs", docId), {
+        last_active_at: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      4500,
+      "Timeout update last_active_at",
+    );
+    writeThrottleTimestamp(ACTIVE_LOG_THROTTLE_KEY, docId, nowMs);
+  } catch {
+    // Abaikan diam-diam bila dokumen belum ada / offline / rules belum diperbarui
+  }
+}
+
+export async function fetchLoginLogsFirestore(limitCount = 100): Promise<{
+  logs: LoginLogFsDoc[];
+  rulesBlocked: boolean;
+  fromLocalFallback: boolean;
+}> {
+  const localList = Object.values(readLocalLoginLogsMap()).sort((a, b) =>
+    String(b.last_active_at || b.last_login_at || "").localeCompare(
+      String(a.last_active_at || a.last_login_at || ""),
+    ),
+  );
+
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return { logs: localList, rulesBlocked: false, fromLocalFallback: true };
+  }
+
+  try {
+    const q = query(
+      collection(db, "login_logs"),
+      orderBy("last_login_at", "desc"),
+      limit(limitCount),
+    );
+    const snap = await raceTimeout(getDocs(q), 8000, "Timeout memuat login_logs");
+    const byId = new Map<string, LoginLogFsDoc>();
+
+    snap.docs.forEach((d) => {
+      const data = d.data() as any;
+      const lastLoginIso = toIsoFromFsTs(data.last_login_at) || toIsoFromFsTs(data.updatedAt);
+      const lastActiveIso =
+        toIsoFromFsTs(data.last_active_at) || lastLoginIso || toIsoFromFsTs(data.updatedAt);
+      byId.set(d.id, {
+        doc_id: d.id,
+        user_key: String(data.user_key || d.id),
+        display_name: String(data.display_name || data.user_key || "-"),
+        position: String(data.position || "-"),
+        division_group: normalizeLoginDivision(data.division_group),
+        login_method: (data.login_method || "employee_selector") as LoginMethodType,
+        login_count: Number(data.login_count || 1),
+        last_login_at: lastLoginIso,
+        last_active_at: lastActiveIso,
+        created_at: toIsoFromFsTs(data.createdAt),
+        source: "firestore",
+      });
+    });
+
+    // Gabungkan entri lokal yang belum tersinkron (mis. saat offline sebelumnya)
+    localList.forEach((loc) => {
+      if (!byId.has(loc.doc_id)) {
+        byId.set(loc.doc_id, {
+          ...loc,
+          last_active_at: loc.last_active_at || loc.last_login_at,
+        });
+      }
+    });
+
+    const sorted = Array.from(byId.values()).sort((a, b) =>
+      String(b.last_active_at || b.last_login_at || "").localeCompare(
+        String(a.last_active_at || a.last_login_at || ""),
+      ),
+    );
+
+    return { logs: sorted, rulesBlocked: false, fromLocalFallback: false };
+  } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      return { logs: localList, rulesBlocked: true, fromLocalFallback: true };
+    }
+    return { logs: localList, rulesBlocked: false, fromLocalFallback: true };
+  }
+}
+
+export async function deleteLoginLogDocsFirestore(docIds: string[]): Promise<void> {
+  const uniqueIds = Array.from(new Set(docIds.map((id) => String(id || "").trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+
+  const localMap = readLocalLoginLogsMap();
+  uniqueIds.forEach((id) => {
+    delete localMap[id];
+  });
+  writeLocalLoginLogsMap(localMap);
+
+  try {
+    const throttleMap = readThrottleMap(LOGIN_LOG_THROTTLE_KEY);
+    const activeMap = readThrottleMap(ACTIVE_LOG_THROTTLE_KEY);
+    uniqueIds.forEach((id) => {
+      delete throttleMap[id];
+      delete activeMap[id];
+    });
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(LOGIN_LOG_THROTTLE_KEY, JSON.stringify(throttleMap));
+      localStorage.setItem(ACTIVE_LOG_THROTTLE_KEY, JSON.stringify(activeMap));
+    }
+  } catch {
+    // ignore storage error
+  }
+
+  for (let i = 0; i < uniqueIds.length; i += 400) {
+    const chunk = uniqueIds.slice(i, i + 400);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => {
+      batch.delete(doc(db, "login_logs", id));
+    });
+    await raceTimeout(batch.commit(), 8000, "Timeout menghapus login_logs");
+  }
+}
+
 
 
 

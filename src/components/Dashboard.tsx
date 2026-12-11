@@ -74,12 +74,15 @@ import {
 } from "../utils/firestoreNormalization";
 import {
   consolidateOpnameMonthFirestore,
+  clearLoginActivityThrottle,
   deleteEmployeeFirestore,
   deletePartnerFirestore,
   ensureSuperUserAdityaFirestore,
   generateUniqueFsId,
+  getLocalDateKey,
   lookupLotInfoFirestore,
   moveOpnameLogMonthFirestore,
+  recordUserLoginActivity,
   saveAccessRulesFirestore,
   saveBatchActivityToFirestore,
   upsertEmployeeFirestore,
@@ -182,7 +185,6 @@ const Dashboard = ({
   userData,
   activeTab,
   onLogout,
-  onOpenAdminLogin,
   onUserSwitch,
   setUserData,
   setActiveTab,
@@ -207,8 +209,6 @@ const Dashboard = ({
 }: any) => {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
-  const [isMonthDropdownOpen, setIsMonthDropdownOpen] = useState(false);
-  const monthDropdownRef = useRef<HTMLDivElement | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [isUserSwitching, setIsUserSwitching] = useState(false);
   const [dashboardToast, setDashboardToast] = useState<ToastState | null>(null);
@@ -233,26 +233,6 @@ const Dashboard = ({
     };
   }, []);
 
-  useEffect(() => {
-    if (!isMonthDropdownOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (
-        monthDropdownRef.current &&
-        !monthDropdownRef.current.contains(e.target as Node)
-      ) {
-        setIsMonthDropdownOpen(false);
-      }
-    };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsMonthDropdownOpen(false);
-    };
-    document.addEventListener("mousedown", handleOutside);
-    document.addEventListener("keydown", handleEsc);
-    return () => {
-      document.removeEventListener("mousedown", handleOutside);
-      document.removeEventListener("keydown", handleEsc);
-    };
-  }, [isMonthDropdownOpen]);
   const [historyChartType, setHistoryChartType] = useState<
     "opening" | "ending" | "stockIn" | "idle" | "pog"
   >("pog");
@@ -1860,6 +1840,7 @@ const Dashboard = ({
     try {
       const savedMap = JSON.parse(localStorage.getItem("radar_emp_passwords") || "{}");
       return empList.map((emp) => {
+        if (emp.hasFirestorePassword && emp.password) return emp;
         const override =
           savedMap[emp.doc_id] ||
           savedMap[String(emp.user || "").toLowerCase()] ||
@@ -2965,6 +2946,9 @@ const Dashboard = ({
           status: String(updatedFields.status || "").toLowerCase().includes("non")
             ? "Nonaktif"
             : "Aktif",
+          password: String(
+            updatedFields.password || existingEmp?.password || existingEmp?._password || "123",
+          ).trim(),
         },
         isAdd || !existingEmp,
       );
@@ -7101,7 +7085,7 @@ const Dashboard = ({
       const fallbackLvl =
         rank === 1 ? "5" : rank === 2 ? "4" : rank === 3 ? "3" : rank === 4 ? "2" : "1";
 
-      setUserData({
+      const nextSession = {
         doc_id: emp.doc_id || "",
         name: String(emp.name || username),
         user: username,
@@ -7116,11 +7100,27 @@ const Dashboard = ({
         reportTo: emp.upline || "-",
         isPublic: false,
         isShortcutSession: true,
-      });
+      };
+      setUserData(nextSession);
       setFilterBelowTeam?.("All");
       setChannelsRefreshKey((k) => k + 1);
+      try {
+        localStorage.setItem("radar_user_session", JSON.stringify(nextSession));
+        localStorage.setItem("radar_session_date", getLocalDateKey());
+      } catch {
+        // ignore storage quota
+      }
+      void recordUserLoginActivity({
+        user: firebaseUser,
+        docIdHint: emp.doc_id || (overrideRole ? `role_${overrideRole}` : username),
+        userKey: username,
+        displayName: String(emp.name || username),
+        position: pos,
+        divisionGroup: emp.group || emp.division_group || "Field Corn",
+        loginMethod: overrideRole ? "role_shortcut" : "employee_selector",
+      });
     },
-    [setUserData, setFilterBelowTeam],
+    [setUserData, setFilterBelowTeam, firebaseUser],
   );
 
   const handleShortcutRoleClick = useCallback(
@@ -7138,6 +7138,13 @@ const Dashboard = ({
 
   const handleResetToPublicViewer = useCallback(() => {
     if (!setUserData) return;
+    try {
+      localStorage.removeItem("radar_user_session");
+      localStorage.removeItem("radar_session_date");
+    } catch {
+      // ignore storage quota
+    }
+    clearLoginActivityThrottle();
     setUserData({
       name: "RADAR User",
       position: "Business Analyst",
@@ -7237,14 +7244,14 @@ const Dashboard = ({
               onClick={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                if (isAuthorizedFirebase) {
-                  setIsLogoutModalOpen(true);
+                if (!userData?.isPublic) {
+                  handleResetToPublicViewer();
                 }
               }}
               className={`absolute inset-0 flex items-center justify-center opacity-10 transition-opacity ${
-                isAuthorizedFirebase ? "cursor-pointer hover:opacity-15 active:opacity-20" : "pointer-events-none"
+                !userData?.isPublic ? "cursor-pointer hover:opacity-15 active:opacity-20" : "pointer-events-none"
               }`}
-              title={isAuthorizedFirebase ? "Klik untuk Keluar Akun" : undefined}
+              title={!userData?.isPublic ? "Klik untuk Kembali ke Akses Terbuka" : undefined}
             >
               <UserIcon className="h-[260%] w-auto max-w-none object-contain object-center" />
             </div>
@@ -7266,13 +7273,13 @@ const Dashboard = ({
                     {greeting.text},
                   </p>
                   <h2 className="text-base md:text-lg font-bold text-white leading-tight truncate">
-                    {isAuthorizedFirebase || !userData?.isPublic
+                    {!userData?.isPublic
                       ? userData.name
                       : "RADAR Advanta"}
                   </h2>
                   <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-white/90 font-medium mt-0.5">
                     <span className="font-semibold text-white">
-                      {isAuthorizedFirebase || !userData?.isPublic
+                      {!userData?.isPublic
                         ? userData.position
                         : "Akses Terbuka · Edit Aktif"}
                     </span>
@@ -7287,7 +7294,7 @@ const Dashboard = ({
               </div>
             </div>
 
-            {/* Shortcut Login ID Switcher + Delta Refresh & PWA Install */}
+            {/* Shortcut Login ID Switcher + Delta Refresh */}
             <div className="flex flex-col items-start lg:items-end gap-1.5 shrink-0">
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -7356,132 +7363,7 @@ const Dashboard = ({
                     <span>{isFirestoreQuotaExceeded ? "Kuota Habis" : "Update Rules"}</span>
                   </button>
                 )}
-                <div className="relative shrink-0" ref={monthDropdownRef}>
-                  <button
-                    type="button"
-                    onClick={() => setIsMonthDropdownOpen((prev) => !prev)}
-                    aria-expanded={isMonthDropdownOpen}
-                    aria-haspopup="listbox"
-                    className={`h-8 px-2.5 gap-1 inline-flex items-center justify-center rounded-lg border text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                      filterBelowMonth && filterBelowMonth !== "All"
-                        ? "bg-white text-[#154be2] border-white shadow-sm"
-                        : "bg-white/20 hover:bg-white/30 border-white/30 text-white"
-                    }`}
-                    title={
-                      filterBelowMonth && filterBelowMonth !== "All"
-                        ? `Filter Bulan Aktif: ${filterBelowMonth}`
-                        : "Pilih Bulan untuk menyesuaikan data seluruh dashboard"
-                    }
-                  >
-                    <span className="material-symbols-outlined text-[15px]">
-                      calendar_month
-                    </span>
-                    <span>
-                      Month:{" "}
-                      {formatShortMonthLabel(filterBelowMonth)}
-                    </span>
-                    <span className="material-symbols-outlined text-[14px] opacity-80">
-                      {isMonthDropdownOpen ? "expand_less" : "expand_more"}
-                    </span>
-                  </button>
-
-                  {isMonthDropdownOpen && (
-                    <div
-                      role="listbox"
-                      aria-label="Pilih Bulan"
-                      className="absolute left-0 lg:left-auto lg:right-0 mt-1.5 w-56 bg-white border border-[#e0e0fa] rounded-2xl shadow-2xl p-1.5 z-[115] text-[#181a2c] max-h-80 overflow-y-auto custom-scrollbar"
-                    >
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={filterBelowMonth === "All"}
-                        onClick={() => {
-                          setFilterBelowMonth("All");
-                          setIsMonthDropdownOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                          filterBelowMonth === "All"
-                            ? "bg-[#eef2ff] text-[#154be2]"
-                            : "text-[#181a2c] hover:bg-[#f6f7ff]"
-                        }`}
-                      >
-                        <span>Semua Bulan</span>
-                        {filterBelowMonth === "All" && (
-                          <span className="material-symbols-outlined text-[15px] text-[#154be2]">
-                            check
-                          </span>
-                        )}
-                      </button>
-                      <div className="my-1 border-t border-[#eff0fc]" />
-                      {(filterOptions?.months || []).map((monthLabel: string) => {
-                        const isActive = filterBelowMonth === monthLabel;
-                        return (
-                          <button
-                            key={monthLabel}
-                            type="button"
-                            role="option"
-                            aria-selected={isActive}
-                            onClick={() => {
-                              setFilterBelowMonth(monthLabel);
-                              setIsMonthDropdownOpen(false);
-                            }}
-                            className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                              isActive
-                                ? "bg-[#eef2ff] text-[#154be2] font-bold"
-                                : "text-[#343852] hover:bg-[#f6f7ff]"
-                            }`}
-                          >
-                            <span>{monthLabel}</span>
-                            {isActive && (
-                              <span className="material-symbols-outlined text-[15px] text-[#154be2]">
-                                check
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isLiveStressActive) {
-                      setIsBenchmarkModalOpen(true);
-                      return;
-                    }
-                    startLiveStress({
-                      dataset: { employees, kiosks, workingData, accessRules },
-                      networkMode: "normal",
-                      simulatedUsers: 200,
-                    });
-                    startBackgroundBenchmark({
-                      userCount: 200,
-                      networkMode: "normal",
-                      employees,
-                      kiosks,
-                      workingData,
-                      accessRules,
-                      includeCrudWriteTest: false,
-                      includeFullCollectionColdRead: false,
-                    });
-                  }}
-                  className={`h-8 px-2.5 gap-1.5 inline-flex items-center justify-center rounded-lg border shadow-sm text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    isLiveStressActive
-                      ? "bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300"
-                      : "bg-white/95 hover:bg-white text-[#154be2] border-white/60"
-                  }`}
-                  title="Simulasi 200 pengguna bersamaan dalam mode ringan & hemat kuota"
-                >
-                  <span className="material-symbols-outlined text-[16px]">
-                    {isLiveStressActive ? "bolt" : "speed"}
-                  </span>
-                  <span>
-                    {isLiveStressActive ? "Simulasi 200 User Aktif" : "Simulasi 200 User"}
-                  </span>
-                </button>
-                {!userData?.isPublic && !isAuthorizedFirebase && (
+                {!userData?.isPublic && (
                   <button
                     type="button"
                     onClick={handleResetToPublicViewer}
@@ -8130,6 +8012,31 @@ const Dashboard = ({
             }}
             isFullscreen={isFullscreen}
             onToggleFullscreen={onToggleFullscreen}
+            filterBelowMonth={filterBelowMonth}
+            setFilterBelowMonth={setFilterBelowMonth}
+            monthOptions={filterOptions?.months || []}
+            isLiveStressActive={isLiveStressActive}
+            onTriggerSimulasi200Users={() => {
+              if (isLiveStressActive) {
+                setIsBenchmarkModalOpen(true);
+                return;
+              }
+              startLiveStress({
+                dataset: { employees, kiosks, workingData, accessRules },
+                networkMode: "normal",
+                simulatedUsers: 200,
+              });
+              startBackgroundBenchmark({
+                userCount: 200,
+                networkMode: "normal",
+                employees,
+                kiosks,
+                workingData,
+                accessRules,
+                includeCrudWriteTest: false,
+                includeFullCollectionColdRead: false,
+              });
+            }}
           />
         )}
 

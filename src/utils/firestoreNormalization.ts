@@ -91,6 +91,7 @@ export interface EmployeeFsDoc {
   area: string;
   status: "Aktif" | "Nonaktif";
   picEmail?: string | null;
+  password?: string;
   _raw?: any;
   _password?: string;
 }
@@ -1006,7 +1007,8 @@ export function hydrateDashboardFromNormalized(data: NormalizedDataset): {
       area: e.area,
       upline: upline ? upline.full_name : "-",
       upline_id: e.upline_id,
-      password: e._password || "123",
+      password: String((e as any).password || e._password || "123").trim(),
+      hasFirestorePassword: Boolean((e as any).password && String((e as any).password).trim()),
       level: String(e.role_level),
       group: e.division_group,
       status: e.status,
