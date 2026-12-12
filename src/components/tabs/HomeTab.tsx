@@ -4010,17 +4010,23 @@ export default function HomeTab({
                                           <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
                                             <div className="min-w-0 flex-1">
                                               <div className="flex items-center gap-1.5 flex-wrap">
-                                                <p className="font-bold text-[#181a2c] text-xs sm:text-sm tracking-tight leading-tight">
-                                                  {lotItem?.lot || "-"}
-                                                </p>
                                                 {inputFocusDimension === "hybrid" && (
-                                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#eef2ff] border border-[#dce2ff] text-[9px] font-bold text-primary uppercase tracking-wide whitespace-nowrap">
-                                                    <span className="material-symbols-outlined text-[11px] leading-none">
+                                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary text-white shadow-[0_4px_12px_rgba(21,75,226,0.24)] text-[10px] font-bold uppercase tracking-wide whitespace-nowrap shrink-0">
+                                                    <span className="material-symbols-outlined text-[12px] leading-none">
                                                       storefront
                                                     </span>
                                                     {lotItem?.kiosk || kioskInfo?.name || "-"}
                                                   </span>
                                                 )}
+                                                <p
+                                                  className={
+                                                    inputFocusDimension === "hybrid"
+                                                      ? "font-semibold text-[#434655] text-xs tracking-tight leading-tight"
+                                                      : "font-bold text-[#181a2c] text-xs sm:text-sm tracking-tight leading-tight"
+                                                  }
+                                                >
+                                                  {lotItem?.lot || "-"}
+                                                </p>
                                                 <span className="px-2 py-0.5 rounded-full bg-red-100/60 border border-red-200 text-[8.5px] font-bold text-red-700 uppercase tracking-wide whitespace-nowrap">
                                                   EXP: {expLabel || "-"}
                                                 </span>
