@@ -653,6 +653,7 @@ export default function WeeklyMonitoringTab({
         weeklyMonth,
         lotRowsForPartnerHybrid: rawLotList,
         monthKey: activeMonthKey,
+        openingStockKg: monthOpeningKg,
       });
 
       // Skip entries with no weekly report, no lots, and zero opening

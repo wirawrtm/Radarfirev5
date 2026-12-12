@@ -1856,11 +1856,11 @@ export function computePartnerHybridReconciliation(params: {
   weeklyMonth: WeeklyPartnerReportMonth | null | undefined;
   lotRowsForPartnerHybrid: Array<Record<string, any>>;
   monthKey: FiscalMonthKey;
+  openingStockKg?: number;
 }): PartnerHybridReconciliationResult {
   const { weeklyMonth, lotRowsForPartnerHybrid, monthKey } = params;
   const weeklyInKg = Number(safeParseFloat(weeklyMonth?.total_in).toFixed(4));
   const weeklyPogKg = Number(safeParseFloat(weeklyMonth?.total_pog).toFixed(4));
-  const weeklyEndingKg = Number(safeParseFloat(weeklyMonth?.ending_stock).toFixed(4));
 
   const hasWeeklyReport = Boolean(
     weeklyMonth &&
@@ -1871,6 +1871,36 @@ export function computePartnerHybridReconciliation(params: {
         weeklyInKg > 0 ||
         weeklyPogKg > 0),
   );
+
+  const effectiveOpeningKg =
+    params.openingStockKg !== undefined
+      ? Math.max(0, Number(safeParseFloat(params.openingStockKg).toFixed(4)))
+      : Math.max(0, Number(safeParseFloat(weeklyMonth?.opening_stock).toFixed(4)));
+
+  let weeklyEndingKg = effectiveOpeningKg;
+  if (weeklyMonth) {
+    const hasWeekCells = Boolean(
+      weeklyMonth.w1 || weeklyMonth.w2 || weeklyMonth.w3 || weeklyMonth.w4,
+    );
+    if (hasWeekCells) {
+      let running = effectiveOpeningKg;
+      (["w1", "w2", "w3", "w4"] as const).forEach((wk) => {
+        const cell = weeklyMonth[wk];
+        if (!cell) return;
+        const wIn = Math.max(0, safeParseFloat(cell.in));
+        const wPog = Math.max(0, safeParseFloat(cell.pog));
+        running = Math.max(0, Number((running + wIn - wPog).toFixed(4)));
+      });
+      weeklyEndingKg = running;
+    } else if (params.openingStockKg !== undefined) {
+      weeklyEndingKg = Math.max(
+        0,
+        Number((effectiveOpeningKg + weeklyInKg - weeklyPogKg).toFixed(4)),
+      );
+    } else {
+      weeklyEndingKg = Number(safeParseFloat(weeklyMonth?.ending_stock).toFixed(4));
+    }
+  }
 
   let lotInKg = 0;
   let lotPogKg = 0;
@@ -1915,16 +1945,14 @@ export function computePartnerHybridReconciliation(params: {
   const isMatched = Math.abs(selisihLotKg) <= 0.001;
 
   let status: PartnerHybridReconciliationResult["status"] = "unreported";
-  if (hasWeeklyReport) {
-    if (!isMatched) {
-      status = "mismatch";
-    } else if (weeklyMonth?.status === "reconciled") {
+  if (!isMatched) {
+    status = "mismatch";
+  } else if (hasWeeklyReport) {
+    if (weeklyMonth?.status === "reconciled") {
       status = "reconciled";
     } else {
       status = "open";
     }
-  } else if (lotEndingKg > 0 || lotInKg > 0 || lotPogKg > 0) {
-    status = "unreported";
   }
 
   return {

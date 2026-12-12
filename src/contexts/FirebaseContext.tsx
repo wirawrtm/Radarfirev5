@@ -158,6 +158,11 @@ interface FirebaseContextValue {
     cropYear?: string;
     partnerHybridLotRows: Array<Record<string, any>>;
     dirtyItemsForPartnerHybrid?: Array<Record<string, any>>;
+    allowAggregateHybridMatch?: boolean;
+    extraDirtyLotGroups?: Array<{
+      kioskName: string;
+      items: Array<Record<string, any>>;
+    }>;
   }) => Promise<{
     reportDoc: WeeklyPartnerReportFsDoc;
     reconciliation: PartnerHybridReconciliationResult;
@@ -1115,6 +1120,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       cropYear?: string;
       partnerHybridLotRows: Array<Record<string, any>>;
       dirtyItemsForPartnerHybrid?: Array<Record<string, any>>;
+      allowAggregateHybridMatch?: boolean;
+      extraDirtyLotGroups?: Array<{
+        kioskName: string;
+        items: Array<Record<string, any>>;
+      }>;
     }): Promise<{
       reportDoc: WeeklyPartnerReportFsDoc;
       reconciliation: PartnerHybridReconciliationResult;
@@ -1135,6 +1145,18 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           checkerName: params.checkerName,
           items: dirtyLots,
         });
+      }
+      for (const grp of params.extraDirtyLotGroups || []) {
+        const grpDirty = (grp.items || []).filter(
+          (i) => i.isNew || i.isEdited || String(i.condition || "").trim().toLowerCase() === "habis",
+        );
+        if (grpDirty.length > 0) {
+          applyLocalActivityPatch({
+            kioskName: grp.kioskName,
+            checkerName: params.checkerName,
+            items: grpDirty,
+          });
+        }
       }
 
       setFirestoreDataset((prev) => {

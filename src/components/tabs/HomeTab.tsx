@@ -127,6 +127,11 @@ interface HomeTabProps {
     cropYear?: string;
     partnerHybridLotRows: Array<Record<string, any>>;
     dirtyItemsForPartnerHybrid?: Array<Record<string, any>>;
+    allowAggregateHybridMatch?: boolean;
+    extraDirtyLotGroups?: Array<{
+      kioskName: string;
+      items: Array<Record<string, any>>;
+    }>;
   }) => Promise<{
     reportDoc: WeeklyPartnerReportFsDoc;
     reconciliation: PartnerHybridReconciliationResult;
@@ -159,6 +164,21 @@ interface HybridSummaryRow {
   openingKg: number;
   lotRows: any[];
   dirtyLotRows: any[];
+  mismatchChannels?: Array<{
+    partnerRowKey: string;
+    partnerName: string;
+    weeklyEndingKg: number;
+    lotEndingKg: number;
+    selisihLotKg: number;
+    lotCount: number;
+    primaryLot?: any | null;
+    lotDetails?: Array<{
+      lotNo: string;
+      prevKg: number;
+      currKg: number;
+      diffKg: number;
+    }>;
+  }>;
   reconciliation: PartnerHybridReconciliationResult;
 }
 
@@ -180,10 +200,15 @@ interface WeeklyMatrixRow {
 }
 
 function fmtKg(val: number): string {
-  const n = Number(val || 0);
-  return Number.isInteger(n)
-    ? n.toLocaleString("id-ID")
-    : n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
+  const raw = Number(val || 0);
+  const n = Object.is(raw, -0) || Math.abs(raw) <= 0.00005 ? 0 : raw;
+  if (Number.isInteger(n)) {
+    return n.toLocaleString("id-ID");
+  }
+  if (Math.abs(n) < 0.01) {
+    return n.toLocaleString("id-ID", { maximumFractionDigits: 4 });
+  }
+  return n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
 }
 
 export default function HomeTab({
@@ -292,11 +317,16 @@ export default function HomeTab({
   } | null>(null);
   const [reconcilingKey, setReconcilingKey] = useState<string | null>(null);
   const [openAddLotCardKey, setOpenAddLotCardKey] = useState<string | null>(null);
+  const [collapsedClosingCardKeys, setCollapsedClosingCardKeys] = useState<
+    Record<string, boolean>
+  >({});
   const [closingFeedback, setClosingFeedback] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
   const hybridCardRefs = useRef<Record<string, HTMLElement | null>>({});
+  const inlineLotSectionRef = useRef<HTMLDivElement | null>(null);
+  const inlineLotInputRef = useRef<HTMLInputElement | null>(null);
 
   // Determine allowed crops based on active employee's division group:
   // - Field Corn => ["Field Corn"]
@@ -516,6 +546,7 @@ export default function HomeTab({
         weeklyMonth: entry.weeklyMonth,
         lotRowsForPartnerHybrid: entry.lotRows,
         monthKey: activeInputMonthKey,
+        openingStockKg: effectiveOpening,
       });
       // Only include in summary if there is activity/opening/weekly/lots AND matches employee's allowed crops
       const effectiveCrop = toStrictDivision(
@@ -834,12 +865,21 @@ export default function HomeTab({
     const targetHKey = effectiveTopHybrid.hybridKey;
     const targetHId = toValidDocId(effectiveTopHybrid.hybridId);
 
+    const knownPartnerIds = new Set<string>();
+    (myKiosks || []).forEach((k) => {
+      const pid = k?.doc_id || k?.id || "";
+      if (pid && !String(pid).startsWith("auto_")) {
+        knownPartnerIds.add(toValidDocId(pid));
+      }
+    });
+
     const lotsByPartnerId = new Map<string, any[]>();
     const lotsByCleanKiosk = new Map<string, any[]>();
     (workingData || []).forEach((row) => {
       if (cleanForMatch(row?.hybrid) !== targetHKey) return;
-      if (row?.partner_id) {
-        const pid = toValidDocId(row.partner_id);
+      const rawPid = row?.partner_id ? String(row.partner_id) : "";
+      const pid = rawPid && !rawPid.startsWith("auto_") ? toValidDocId(rawPid) : "";
+      if (pid && knownPartnerIds.has(pid)) {
         const arr = lotsByPartnerId.get(pid) || [];
         arr.push(row);
         lotsByPartnerId.set(pid, arr);
@@ -899,6 +939,7 @@ export default function HomeTab({
         weeklyMonth,
         lotRowsForPartnerHybrid: partnerLotRows,
         monthKey: activeInputMonthKey,
+        openingStockKg: openingKg,
       });
 
       const partnerCategory =
@@ -937,16 +978,55 @@ export default function HomeTab({
       return {
         summaries: [] as HybridSummaryRow[],
         readyPartnerRowsByHybrid: {} as Record<string, WeeklyMatrixRow[]>,
+        extraDirtyLotGroupsByHybrid: {} as Record<
+          string,
+          Array<{ kioskName: string; items: Array<Record<string, any>> }>
+        >,
       };
     }
+
+    const uniquePartners: Array<{
+      partnerId: string;
+      cleanPid: string;
+      partnerName: string;
+      cleanPName: string;
+      partnerCategory: string;
+      picEmployeeId: string | null;
+      rowKey: string;
+    }> = [];
+    const seenPartners = new Set<string>();
+    const knownPartnerIds = new Set<string>();
+    sortedMyKiosks.forEach((k) => {
+      const pName = String(k?.name || "").trim();
+      if (!pName) return;
+      const pid = k?.doc_id || k?.id || "";
+      const cleanPid =
+        pid && !String(pid).startsWith("auto_") ? toValidDocId(pid) : "";
+      const cleanPName = cleanForMatch(pName);
+      const rowKey = cleanPid || cleanPName;
+      if (!rowKey || seenPartners.has(rowKey)) return;
+      seenPartners.add(rowKey);
+      if (cleanPid) knownPartnerIds.add(cleanPid);
+      uniquePartners.push({
+        partnerId: pid,
+        cleanPid,
+        partnerName: pName,
+        cleanPName,
+        partnerCategory:
+          String(k?.category || "Uncategorized").trim() || "Uncategorized",
+        picEmployeeId: k?.pic_employee_id || null,
+        rowKey,
+      });
+    });
 
     const lotsByHybridAndPartnerId = new Map<string, Map<string, any[]>>();
     const lotsByHybridAndCleanKiosk = new Map<string, Map<string, any[]>>();
     (workingData || []).forEach((row) => {
       const hKey = cleanForMatch(row?.hybrid);
       if (!hKey) return;
-      if (row?.partner_id) {
-        const pid = toValidDocId(row.partner_id);
+      const rawPid = row?.partner_id ? String(row.partner_id) : "";
+      const pid = rawPid && !rawPid.startsWith("auto_") ? toValidDocId(rawPid) : "";
+      if (pid && knownPartnerIds.has(pid)) {
         let pMap = lotsByHybridAndPartnerId.get(hKey);
         if (!pMap) {
           pMap = new Map();
@@ -991,39 +1071,12 @@ export default function HomeTab({
       });
     });
 
-    const uniquePartners: Array<{
-      partnerId: string;
-      cleanPid: string;
-      partnerName: string;
-      cleanPName: string;
-      partnerCategory: string;
-      picEmployeeId: string | null;
-      rowKey: string;
-    }> = [];
-    const seenPartners = new Set<string>();
-    sortedMyKiosks.forEach((k) => {
-      const pName = String(k?.name || "").trim();
-      if (!pName) return;
-      const pid = k?.doc_id || k?.id || "";
-      const cleanPid = pid ? toValidDocId(pid) : "";
-      const cleanPName = cleanForMatch(pName);
-      const rowKey = cleanPid || cleanPName;
-      if (!rowKey || seenPartners.has(rowKey)) return;
-      seenPartners.add(rowKey);
-      uniquePartners.push({
-        partnerId: pid,
-        cleanPid,
-        partnerName: pName,
-        cleanPName,
-        partnerCategory:
-          String(k?.category || "Uncategorized").trim() || "Uncategorized",
-        picEmployeeId: k?.pic_employee_id || null,
-        rowKey,
-      });
-    });
-
     const summaries: HybridSummaryRow[] = [];
     const readyPartnerRowsByHybrid: Record<string, WeeklyMatrixRow[]> = {};
+    const extraDirtyLotGroupsByHybrid: Record<
+      string,
+      Array<{ kioskName: string; items: Array<Record<string, any>> }>
+    > = {};
 
     hybridsForSelectedCrop.forEach((hyb) => {
       const targetHKey = hyb.hybridKey;
@@ -1061,6 +1114,7 @@ export default function HomeTab({
           weeklyMonth,
           lotRowsForPartnerHybrid: partnerLotRows,
           monthKey: activeInputMonthKey,
+          openingStockKg: openingKg,
         });
         partnerRows.push({
           rowKey: p.rowKey,
@@ -1136,32 +1190,104 @@ export default function HomeTab({
         (r) => r.reconciliation.hasWeeklyReport,
       );
       const hasWeeklyReport = reportedRows.length > 0;
-      const anyPartnerMismatch = partnerRows.some(
-        (r) => r.reconciliation.status === "mismatch",
-      );
       const allReportedReconciled =
         hasWeeklyReport &&
         reportedRows.every((r) => r.reconciliation.status === "reconciled");
-      const isMatched = Math.abs(selisihLotKg) <= 0.001 && !anyPartnerMismatch;
+      const isMatched = Math.abs(selisihLotKg) <= 0.001;
 
       let status: PartnerHybridReconciliationResult["status"] = "unreported";
-      if (hasWeeklyReport) {
-        if (!isMatched || anyPartnerMismatch) {
-          status = "mismatch";
-        } else if (allReportedReconciled) {
+      if (!isMatched) {
+        status = "mismatch";
+      } else if (hasWeeklyReport) {
+        if (allReportedReconciled) {
           status = "reconciled";
         } else {
           status = "open";
         }
       }
 
-      readyPartnerRowsByHybrid[targetHKey] = partnerRows.filter(
-        (r) =>
-          r.reconciliation.hasWeeklyReport &&
-          r.reconciliation.isMatched &&
-          r.reconciliation.status !== "reconciled" &&
-          Boolean(r.partnerId),
+      const readyRows = isMatched
+        ? reportedRows.filter(
+            (r) => r.reconciliation.status !== "reconciled" && Boolean(r.partnerId),
+          )
+        : [];
+      readyPartnerRowsByHybrid[targetHKey] = readyRows;
+
+      const readyRowKeys = new Set(readyRows.map((r) => r.rowKey));
+      const extraGroups: Array<{
+        kioskName: string;
+        items: Array<Record<string, any>>;
+      }> = [];
+      if (readyRows.length > 0) {
+        partnerRows.forEach((pr) => {
+          if (readyRowKeys.has(pr.rowKey)) return;
+          const prDirty = (pr.lotRows || []).filter(
+            (row) =>
+              row?.isNew ||
+              row?.isEdited ||
+              String(row?.condition || "").trim().toLowerCase() === "habis",
+          );
+          if (prDirty.length > 0) {
+            extraGroups.push({
+              kioskName: pr.partnerName,
+              items: prDirty,
+            });
+          }
+        });
+      }
+      extraDirtyLotGroupsByHybrid[targetHKey] = extraGroups;
+
+      const curFiscalIdxMeta = FISCAL_MONTH_COLS.findIndex(
+        (c) => c.key === activeInputMonthKey,
       );
+      const mismatchChannels =
+        status === "mismatch"
+          ? partnerRows
+              .filter((r) => Math.abs(r.reconciliation.selisihLotKg) > 0.001)
+              .map((r) => {
+                const lotEntries = (r.lotRows || []).map((lr: any) => {
+                  const isDel =
+                    String(lr?.condition || "").trim().toLowerCase() === "habis";
+                  const currKg = isDel ? 0 : safeParseFloat(lr?.stock);
+                  let prevKg = 0;
+                  for (let i = curFiscalIdxMeta - 1; i >= 0; i--) {
+                    const mk = FISCAL_MONTH_COLS[i].key;
+                    if (lr?.[`has_${mk}`]) {
+                      prevKg = safeParseFloat(lr[mk]);
+                      break;
+                    }
+                  }
+                  return {
+                    rawLot: lr,
+                    detail: {
+                      lotNo: String(lr?.lot || "-"),
+                      prevKg,
+                      currKg,
+                      diffKg: Number((currKg - prevKg).toFixed(4)),
+                    },
+                  };
+                });
+                const changedEntry = lotEntries.find(
+                  (e) => Math.abs(e.detail.diffKg) > 0.001,
+                );
+                return {
+                  partnerRowKey: r.rowKey,
+                  partnerName: r.partnerName,
+                  weeklyEndingKg: r.reconciliation.weeklyEndingKg,
+                  lotEndingKg: r.reconciliation.lotEndingKg,
+                  selisihLotKg: r.reconciliation.selisihLotKg,
+                  lotCount: r.lotRows.length,
+                  primaryLot:
+                    changedEntry?.rawLot || lotEntries[0]?.rawLot || null,
+                  lotDetails: lotEntries.map((e) => e.detail),
+                };
+              })
+              .sort((a, b) => {
+                if (a.selisihLotKg > 0 && b.selisihLotKg <= 0) return -1;
+                if (a.selisihLotKg <= 0 && b.selisihLotKg > 0) return 1;
+                return Math.abs(b.selisihLotKg) - Math.abs(a.selisihLotKg);
+              })
+          : [];
 
       summaries.push({
         hybridKey: targetHKey,
@@ -1171,6 +1297,7 @@ export default function HomeTab({
         openingKg,
         lotRows: allLotRows,
         dirtyLotRows,
+        mismatchChannels,
         reconciliation: {
           weeklyInKg,
           weeklyPogKg,
@@ -1210,6 +1337,7 @@ export default function HomeTab({
     return {
       summaries,
       readyPartnerRowsByHybrid,
+      extraDirtyLotGroupsByHybrid,
     };
   }, [
     inputFocusDimension,
@@ -1225,6 +1353,14 @@ export default function HomeTab({
     inputFocusDimension === "partner"
       ? partnerHybridSummaries
       : hybridModeClosingMeta.summaries;
+
+  const selectedHybridMatched = useMemo(() => {
+    if (inputFocusDimension !== "hybrid" || !effectiveTopHybrid) return false;
+    const sum = hybridModeClosingMeta.summaries.find(
+      (s) => s.hybridKey === effectiveTopHybrid.hybridKey,
+    );
+    return Boolean(sum?.reconciliation?.isMatched);
+  }, [inputFocusDimension, effectiveTopHybrid, hybridModeClosingMeta.summaries]);
 
   // Ensure selectedKiosk always points to a valid assigned channel when in Hybrids mode
   useEffect(() => {
@@ -1243,12 +1379,14 @@ export default function HomeTab({
   // Close inline add-LOT panel cleanly when switching view context
   useEffect(() => {
     setOpenAddLotCardKey(null);
+    setCollapsedClosingCardKeys({});
     setClosingFeedback(null);
   }, [inputFocusDimension, effectiveWeeklyCrop]);
 
   useEffect(() => {
     if (inputFocusDimension === "partner") {
       setOpenAddLotCardKey(null);
+      setCollapsedClosingCardKeys({});
       setClosingFeedback(null);
     }
   }, [inputFocusDimension, selectedPartnerId]);
@@ -1445,9 +1583,15 @@ export default function HomeTab({
       const statusTokens: string[] = [];
       if (dirty) statusTokens.push("Belum Disimpan (Draft)");
       statusTokens.push(wm ? "Sudah Diisi" : "Belum Diisi");
-      if (item.reconciliation?.status === "reconciled") statusTokens.push("Cocok");
-      else if (item.reconciliation?.status === "mismatch") statusTokens.push("Selisih");
-      else if (item.reconciliation?.status === "open") statusTokens.push("Open");
+      const effectiveRecStatus =
+        inputFocusDimension === "hybrid" &&
+        selectedHybridMatched &&
+        item.reconciliation?.status === "mismatch"
+          ? "open"
+          : item.reconciliation?.status;
+      if (effectiveRecStatus === "reconciled") statusTokens.push("Cocok");
+      else if (effectiveRecStatus === "mismatch") statusTokens.push("Selisih");
+      else if (effectiveRecStatus === "open") statusTokens.push("Open");
 
       return {
         item,
@@ -1462,7 +1606,7 @@ export default function HomeTab({
         statusTokens,
       };
     });
-  }, [activeTableRows, weeklyDrafts]);
+  }, [activeTableRows, weeklyDrafts, inputFocusDimension, selectedHybridMatched]);
 
   const getColumnOptions = (col: ColumnFilterKey): Array<{
     token: string;
@@ -1995,7 +2139,11 @@ export default function HomeTab({
     }
   };
 
-  const handleJumpToWeeklyEdit = (hybridName: string, weekKey: WeekKey) => {
+  const handleJumpToWeeklyEdit = (
+    hybridName: string,
+    weekKey: WeekKey,
+    partnerRowKey?: string,
+  ) => {
     const cleanTarget = cleanForMatch(hybridName);
     const catMatch = hybridCatalogLookup.byCleanName.get(cleanTarget);
     const sumMatch = partnerSummaryByKey.get(cleanTarget);
@@ -2010,7 +2158,8 @@ export default function HomeTab({
       setHighlightedHybridKey(cleanTarget);
     } else {
       setSelectedTopHybridKey(cleanTarget);
-      setHighlightedHybridKey(null);
+      setSelectedChannelCategory("All");
+      setHighlightedHybridKey(partnerRowKey || null);
     }
     setColumnFilters({});
     setSortConfig(null);
@@ -2037,11 +2186,14 @@ export default function HomeTab({
     if (inputFocusDimension === "hybrid") {
       const targets =
         hybridModeClosingMeta.readyPartnerRowsByHybrid[summary.hybridKey] || [];
+      const extraDirtyGroups =
+        hybridModeClosingMeta.extraDirtyLotGroupsByHybrid[summary.hybridKey] || [];
       if (targets.length === 0) return;
       setReconcilingKey(summary.hybridKey);
       setClosingFeedback(null);
       try {
-        for (const pr of targets) {
+        for (let idx = 0; idx < targets.length; idx += 1) {
+          const pr = targets[idx];
           const prDirty = (pr.lotRows || []).filter(
             (row) =>
               row?.isNew ||
@@ -2058,6 +2210,8 @@ export default function HomeTab({
             cropYear,
             partnerHybridLotRows: pr.lotRows || [],
             dirtyItemsForPartnerHybrid: prDirty,
+            allowAggregateHybridMatch: true,
+            extraDirtyLotGroups: idx === 0 ? extraDirtyGroups : undefined,
           });
         }
         setClosingFeedback({
@@ -2210,6 +2364,7 @@ export default function HomeTab({
                 </span>
               </button>
               <input
+                ref={embedded ? inlineLotInputRef : undefined}
                 value={lotNo}
                 onChange={(e) => setLotNo(e.target.value)}
                 className="w-full h-14 bg-white border border-[#e6e7f7] shadow-[0_4px_16px_rgba(21,75,226,0.06)] rounded-full pl-14 pr-6 font-semibold text-xs outline-none focus:ring-1 focus:ring-primary/20 transition-all"
@@ -3181,11 +3336,18 @@ export default function HomeTab({
                             footerOpening = Number((footerOpening + item.openingKg).toFixed(4));
                             footerEndInv = Number((footerEndInv + totalMonthStockKg).toFixed(4));
 
+                            const effectiveRecStatus =
+                              inputFocusDimension === "hybrid" &&
+                              selectedHybridMatched &&
+                              rec?.status === "mismatch"
+                                ? "open"
+                                : rec?.status;
+
                             const rowBgClass = isHighlighted
                               ? "bg-amber-50"
                               : dirty
                                 ? "bg-[#f6f8ff]"
-                                : rec?.status === "mismatch"
+                                : effectiveRecStatus === "mismatch"
                                   ? "bg-rose-50/50"
                                   : "bg-white hover:bg-[#fbfaff]";
 
@@ -3193,7 +3355,7 @@ export default function HomeTab({
                               ? "bg-amber-50"
                               : dirty
                                 ? "bg-[#f6f8ff]"
-                                : rec?.status === "mismatch"
+                                : effectiveRecStatus === "mismatch"
                                   ? "bg-rose-50"
                                   : "bg-white";
 
@@ -3223,20 +3385,29 @@ export default function HomeTab({
                                           Tersimpan ✓
                                         </span>
                                       )}
-                                      {rec && rec.status !== "unreported" && (
+                                      {rec && effectiveRecStatus && effectiveRecStatus !== "unreported" && (
                                         <span
                                           className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                            rec.status === "reconciled"
+                                            effectiveRecStatus === "reconciled"
                                               ? "bg-emerald-100 text-emerald-800"
-                                              : rec.status === "mismatch"
+                                              : effectiveRecStatus === "mismatch"
                                                 ? "bg-rose-100 text-rose-800"
                                                 : "bg-blue-100 text-blue-800"
                                           }`}
                                         >
-                                          {rec.status === "reconciled"
+                                          {effectiveRecStatus === "reconciled"
                                             ? "Cocok"
-                                            : rec.status === "mismatch"
-                                              ? `Selisih ${rec.selisihLotKg > 0 ? "+" : ""}${fmtKg(rec.selisihLotKg)} Kg`
+                                            : effectiveRecStatus === "mismatch"
+                                              ? `Selisih ${
+                                                  Math.abs(rec.selisihLotKg) > 0.001 &&
+                                                  rec.selisihLotKg > 0
+                                                    ? "+"
+                                                    : ""
+                                                }${fmtKg(
+                                                  Math.abs(rec.selisihLotKg) <= 0.001
+                                                    ? 0
+                                                    : rec.selisihLotKg,
+                                                )} Kg`
                                               : "Open"}
                                         </span>
                                       )}
@@ -3799,6 +3970,17 @@ export default function HomeTab({
                             rec.status !== "reconciled" &&
                             Boolean(selectedPartnerId) &&
                             Boolean(resolvedHybId);
+                      const isCardCollapsed =
+                        collapsedClosingCardKeys[summary.hybridKey] !== false;
+                      const handleToggleCardCollapse = () => {
+                        setCollapsedClosingCardKeys((prev) => {
+                          const currentlyCollapsed = prev[summary.hybridKey] !== false;
+                          return {
+                            ...prev,
+                            [summary.hybridKey]: !currentlyCollapsed,
+                          };
+                        });
+                      };
                       return (
                         <div
                           key={summary.hybridKey}
@@ -3811,7 +3993,7 @@ export default function HomeTab({
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
+                            <div className="min-w-0 flex-1">
                               <span className="text-xs font-bold text-[#181a2c]">
                                 {summary.hybridName}
                               </span>
@@ -3824,31 +4006,55 @@ export default function HomeTab({
                                 )}
                               </span>
                             </div>
-                            <span
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase whitespace-nowrap ${
-                                rec.status === "reconciled"
-                                  ? "bg-emerald-600 text-white"
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase whitespace-nowrap ${
+                                  rec.status === "reconciled"
+                                    ? "bg-emerald-600 text-white"
+                                    : rec.status === "mismatch"
+                                      ? "bg-rose-600 text-white"
+                                      : rec.status === "open"
+                                        ? "bg-primary text-white"
+                                        : "bg-slate-200 text-slate-700"
+                                }`}
+                              >
+                                {rec.status === "reconciled"
+                                  ? "Reconciled"
                                   : rec.status === "mismatch"
-                                    ? "bg-rose-600 text-white"
+                                    ? "Selisih · Wajib Edit Manual"
                                     : rec.status === "open"
-                                      ? "bg-primary text-white"
-                                      : "bg-slate-200 text-slate-700"
-                              }`}
-                            >
-                              {rec.status === "reconciled"
-                                ? "Reconciled"
-                                : rec.status === "mismatch"
-                                  ? "Selisih · Wajib Edit Manual"
-                                  : rec.status === "open"
-                                    ? "Cocok · Siap Finalisasi"
-                                    : "Belum Ada W1–W4"}
-                            </span>
+                                      ? "Cocok · Siap Finalisasi"
+                                      : "Belum Ada W1–W4"}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleToggleCardCollapse}
+                                aria-expanded={!isCardCollapsed}
+                                aria-label={
+                                  isCardCollapsed
+                                    ? `Tampilkan detail ${summary.hybridName}`
+                                    : `Sembunyikan detail ${summary.hybridName}`
+                                }
+                                title={isCardCollapsed ? "Expand" : "Collapse"}
+                                className="size-7 rounded-lg bg-white border border-[#dce2ff] hover:bg-[#f4f2ff] text-[#434655] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                              >
+                                <span
+                                  className={`material-symbols-outlined text-[18px] leading-none transition-transform duration-200 ${
+                                    isCardCollapsed ? "" : "rotate-180"
+                                  }`}
+                                >
+                                  keyboard_arrow_down
+                                </span>
+                              </button>
+                            </div>
                           </div>
 
-                          <div className="bg-white rounded-xl p-3 border border-[#eceefe] text-xs flex flex-col divide-y divide-[#f2f3fc] @[460px]:grid @[460px]:grid-cols-3 @[460px]:gap-3 @[460px]:divide-y-0">
+                          {!isCardCollapsed && (
+                            <>
+                              <div className="bg-white rounded-xl p-3 border border-[#eceefe] text-xs flex flex-col divide-y divide-[#f2f3fc] @[460px]:grid @[460px]:grid-cols-3 @[460px]:gap-3 @[460px]:divide-y-0">
                             <div className="flex items-center justify-between gap-2 pb-2 @[460px]:block @[460px]:pb-0">
                               <span className="text-[10px] font-bold text-[#8E94B7] uppercase whitespace-nowrap">
-                                Mingguan (W1–W4)
+                                End Inv
                               </span>
                               <div className="font-mono tabular-nums font-bold @[460px]:mt-0.5 whitespace-nowrap">
                                 <span className="text-[#181a2c]">{fmtKg(rec.weeklyEndingKg)} Kg</span>
@@ -3870,16 +4076,264 @@ export default function HomeTab({
                               <span className="text-[10px] font-bold text-[#8E94B7] uppercase whitespace-nowrap">
                                 Selisih (Total LOT)
                               </span>
-                              <div
-                                className={`font-mono tabular-nums font-bold @[460px]:mt-0.5 whitespace-nowrap ${
-                                  rec.isMatched ? "text-emerald-700" : "text-rose-700"
-                                }`}
-                              >
-                                {rec.selisihLotKg > 0 ? "+" : ""}
-                                {fmtKg(rec.selisihLotKg)} Kg
-                              </div>
+                              {(() => {
+                                const isTotalLotZero = Math.abs(rec.selisihLotKg) <= 0.001;
+                                const displayDiff = isTotalLotZero ? 0 : rec.selisihLotKg;
+                                return (
+                                  <div
+                                    className={`font-mono tabular-nums font-bold @[460px]:mt-0.5 whitespace-nowrap ${
+                                      isTotalLotZero ? "text-emerald-700" : "text-rose-700"
+                                    }`}
+                                  >
+                                    {displayDiff > 0 ? "+" : ""}
+                                    {fmtKg(displayDiff)} Kg
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
+
+                          {inputFocusDimension === "hybrid" &&
+                            rec.status === "mismatch" &&
+                            (summary.mismatchChannels?.length || 0) > 0 && (
+                              <div className="bg-white rounded-xl border border-rose-200 p-3 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="material-symbols-outlined text-[15px] text-rose-600 shrink-0">
+                                      info
+                                    </span>
+                                    <span className="text-[11px] font-bold text-[#181a2c]">
+                                      Channel yang Selisih ({summary.mismatchChannels!.length})
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] text-[#635b6e]">
+                                    Sesuaikan qty LOT atau input mingguan pada channel di bawah
+                                  </span>
+                                </div>
+                                <div className="space-y-2.5">
+                                  {summary.mismatchChannels!.map((ch) => {
+                                    const changedLots = (ch.lotDetails || []).filter(
+                                      (ld) => Math.abs(ld.diffKg) > 0.001,
+                                    );
+                                    if (ch.primaryLot) {
+                                      const primaryLot = ch.primaryLot;
+                                      const expLabel =
+                                        !primaryLot?.expired ||
+                                        primaryLot.expired === "N/A" ||
+                                        primaryLot.expired === "-"
+                                          ? extractExpFromLot(primaryLot?.lot || "")
+                                          : primaryLot.expired;
+                                      const kioskInfo = kiosks.find(
+                                        (k) =>
+                                          (primaryLot?.partner_id &&
+                                            (k.doc_id === primaryLot.partner_id ||
+                                              k.id === primaryLot.partner_id)) ||
+                                          cleanForMatch(k.name) ===
+                                            cleanForMatch(primaryLot?.kiosk || ch.partnerName),
+                                      );
+                                      const picName = getResolvedPic(
+                                        primaryLot?.kiosk || ch.partnerName,
+                                        kioskInfo?.pic,
+                                        primaryLot?.user,
+                                        primaryLot?.lot,
+                                        primaryLot?.pic,
+                                      );
+                                      const lotSummaryLabel =
+                                        changedLots.length > 0
+                                          ? changedLots.map((ld) => ld.lotNo).join(", ")
+                                          : ch.lotDetails && ch.lotDetails.length > 0
+                                            ? ch.lotDetails.map((ld) => ld.lotNo).join(", ")
+                                            : String(primaryLot?.lot || "-");
+                                      return (
+                                        <div
+                                          key={`${summary.hybridKey}-mismatch-${ch.partnerRowKey}`}
+                                          className="group rounded-[16px] p-3 flex flex-col @[520px]:flex-row @[520px]:items-center @[520px]:justify-between gap-2.5 font-sans border transition-all duration-200 bg-[#fbfaff] border-[#e6e7f7] shadow-[0_6px_18px_rgba(21,75,226,0.1)] hover:shadow-[0_10px_24px_rgba(21,75,226,0.16)]"
+                                        >
+                                          <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary text-white shadow-[0_4px_12px_rgba(21,75,226,0.24)] text-[10px] font-bold uppercase tracking-wide whitespace-nowrap shrink-0">
+                                                  <span className="material-symbols-outlined text-[12px] leading-none">
+                                                    storefront
+                                                  </span>
+                                                  {ch.partnerName}
+                                                </span>
+                                                <p className="font-semibold text-[#434655] text-xs tracking-tight leading-tight">
+                                                  {lotSummaryLabel}
+                                                </p>
+                                                <span className="px-2 py-0.5 rounded-full bg-red-100/60 border border-red-200 text-[8.5px] font-bold text-red-700 uppercase tracking-wide whitespace-nowrap">
+                                                  EXP: {expLabel || "-"}
+                                                </span>
+                                              </div>
+                                              <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-[#8E94B7] mt-1 font-medium">
+                                                <span className="px-2 py-0.5 rounded-full bg-rose-100 border border-rose-200 text-[8.5px] font-bold text-rose-700 uppercase tracking-wide whitespace-nowrap">
+                                                  Selisih: {ch.selisihLotKg > 0 ? "+" : ""}
+                                                  {fmtKg(ch.selisihLotKg)} Kg
+                                                </span>
+                                                <span className="whitespace-nowrap">
+                                                  End Inv:{" "}
+                                                  <strong className="text-slate-700 font-semibold">
+                                                    {fmtKg(ch.weeklyEndingKg)} Kg
+                                                  </strong>
+                                                </span>
+                                                {picName && picName !== "Unknown" && (
+                                                  <span className="hidden @[520px]:inline text-[9px] font-semibold uppercase tracking-wider whitespace-nowrap">
+                                                    · PIC:{" "}
+                                                    <strong className="text-primary font-bold">
+                                                      {picName}
+                                                    </strong>
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                          <div className="flex items-center justify-between @[520px]:justify-end gap-2 shrink-0 pt-2 border-t border-[#eceefe] @[520px]:pt-0 @[520px]:border-t-0">
+                                            <div className="inline-flex items-center gap-2 bg-primary px-3 py-1.5 rounded-full shadow-[0_6px_16px_rgba(21,75,226,0.3)] whitespace-nowrap">
+                                              <span className="text-[11px] font-black text-white">
+                                                {fmtKg(ch.lotEndingKg)}{" "}
+                                                <span className="text-[8.5px] text-white/75 font-medium">
+                                                  Kg
+                                                </span>
+                                              </span>
+                                              <span className="w-px h-3 bg-white/25" />
+                                              <span className="text-[10px] font-black text-amber-300 uppercase tracking-tight">
+                                                {primaryLot?.aging ?? 0} BLN
+                                              </span>
+                                            </div>
+
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setEditModal({
+                                                    isOpen: true,
+                                                    item: primaryLot,
+                                                  })
+                                                }
+                                                className="h-8 px-2.5 rounded-full bg-[#edecff] text-primary hover:bg-[#e6e6ff] transition-all flex items-center gap-1 border border-[#c4c5d8] shadow-sm text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                                title="Edit Qty LOT"
+                                              >
+                                                <span className="material-symbols-outlined text-[14px]">
+                                                  edit_square
+                                                </span>
+                                                <span>Edit Qty</span>
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleJumpToWeeklyEdit(
+                                                    summary.hybridName,
+                                                    "w4",
+                                                    ch.partnerRowKey,
+                                                  )
+                                                }
+                                                className="h-8 px-2.5 rounded-full bg-rose-50 text-rose-700 hover:bg-rose-100 transition-all flex items-center gap-1 border border-rose-200 shadow-sm text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                                title="Edit Weekly Activity"
+                                              >
+                                                <span className="material-symbols-outlined text-[14px]">
+                                                  edit
+                                                </span>
+                                                <span>Edit Weekly</span>
+                                              </button>
+                                            </div>
+                                          </div>
+                                        </div>
+                                      );
+                                    }
+
+                                    return (
+                                      <div
+                                        key={`${summary.hybridKey}-mismatch-${ch.partnerRowKey}`}
+                                        className="rounded-xl bg-rose-50/45 border border-rose-100 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                                      >
+                                        <div className="min-w-0">
+                                          <p className="text-[11px] font-bold text-[#181a2c] truncate">
+                                            {ch.partnerName}
+                                          </p>
+                                          <p className="text-[10px] text-[#635b6e] font-mono tabular-nums mt-0.5">
+                                            End Inv:{" "}
+                                            <strong className="text-[#181a2c]">
+                                              {fmtKg(ch.weeklyEndingKg)} Kg
+                                            </strong>{" "}
+                                            · Qty LOT:{" "}
+                                            <strong className="text-primary">
+                                              {fmtKg(ch.lotEndingKg)} Kg
+                                            </strong>{" "}
+                                            · Selisih{" "}
+                                            <strong className="text-rose-700">
+                                              {ch.selisihLotKg > 0 ? "+" : ""}
+                                              {fmtKg(ch.selisihLotKg)} Kg
+                                            </strong>
+                                          </p>
+                                        </div>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setSelectedKiosk(ch.partnerName);
+                                              setOpenAddLotCardKey(summary.hybridKey);
+                                              const matchedMaterial =
+                                                filteredMaterialsList.find(
+                                                  (m) =>
+                                                    cleanForMatch(m) ===
+                                                    summary.hybridKey,
+                                                );
+                                              if (matchedMaterial) {
+                                                setManualHybrid(matchedMaterial);
+                                                setManualHybridCustom("");
+                                              } else {
+                                                setManualHybrid("CUSTOM");
+                                                setManualHybridCustom(
+                                                  summary.hybridName,
+                                                );
+                                              }
+                                              const cardCrop = toStrictDivision(
+                                                summary.cropType,
+                                              );
+                                              if (allowedCrops.includes(cardCrop)) {
+                                                setManualCrop(cardCrop);
+                                              }
+                                              window.setTimeout(() => {
+                                                inlineLotSectionRef.current?.scrollIntoView(
+                                                  {
+                                                    behavior: "smooth",
+                                                    block: "nearest",
+                                                  },
+                                                );
+                                                inlineLotInputRef.current?.focus();
+                                              }, 60);
+                                            }}
+                                            className="px-2.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-white text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                          >
+                                            <span className="material-symbols-outlined text-[13px]">
+                                              add_box
+                                            </span>
+                                            <span>Isi LOT &amp; Qty</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleJumpToWeeklyEdit(
+                                                summary.hybridName,
+                                                "w4",
+                                                ch.partnerRowKey,
+                                              )
+                                            }
+                                            className="px-2.5 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-rose-700 text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                          >
+                                            <span className="material-symbols-outlined text-[13px]">
+                                              edit
+                                            </span>
+                                            <span>Edit W4</span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
 
                           {/* Existing LOT List & Inline Form Tambah LOT inside each card */}
                           {(() => {
@@ -3916,7 +4370,7 @@ export default function HomeTab({
                             };
 
                             return (
-                              <div className="bg-white rounded-xl border border-[#eceefe] p-3 space-y-2.5">
+                              <div className="space-y-2.5">
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-1.5 min-w-0">
                                     <span className="size-2 rounded-full bg-primary shrink-0" />
@@ -4030,6 +4484,14 @@ export default function HomeTab({
                                                 <span className="px-2 py-0.5 rounded-full bg-red-100/60 border border-red-200 text-[8.5px] font-bold text-red-700 uppercase tracking-wide whitespace-nowrap">
                                                   EXP: {expLabel || "-"}
                                                 </span>
+                                                {rec.status === "mismatch" &&
+                                                  Math.abs(lotStockNum - prevVal) > 0.001 && (
+                                                    <span className="px-2 py-0.5 rounded-full bg-rose-100 border border-rose-200 text-[8.5px] font-bold text-rose-700 uppercase tracking-wide whitespace-nowrap">
+                                                      Selisih Qty LOT:{" "}
+                                                      {lotStockNum - prevVal > 0 ? "+" : ""}
+                                                      {fmtKg(lotStockNum - prevVal)} Kg
+                                                    </span>
+                                                  )}
                                               </div>
                                               <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-[#8E94B7] mt-1 font-medium">
                                                 <span className="whitespace-nowrap">
@@ -4112,7 +4574,10 @@ export default function HomeTab({
                                 )}
 
                                 {isCardAddOpen && (
-                                  <div className="pt-2.5 border-t border-[#eceefe]">
+                                  <div
+                                    ref={inlineLotSectionRef}
+                                    className="pt-2.5 border-t border-[#eceefe]"
+                                  >
                                     {renderAddLotSection(true)}
                                   </div>
                                 )}
@@ -4158,6 +4623,8 @@ export default function HomeTab({
                               </button>
                             )}
                           </div>
+                            </>
+                          )}
                         </div>
                       );
                     })}

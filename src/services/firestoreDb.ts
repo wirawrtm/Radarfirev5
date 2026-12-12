@@ -44,6 +44,7 @@ import {
   buildWeeklyPartnerReportDocId,
   clampStr,
   computeCellEndingStock,
+  computePartnerHybridOpeningStock,
   computePartnerHybridReconciliation,
   computeWeeklyPartnerReportMonthTotals,
   FISCAL_MONTH_COLS,
@@ -6083,6 +6084,11 @@ export async function reconcileMonthEndPartnerHybridFirestore(
     cropYear?: string;
     partnerHybridLotRows: Array<Record<string, any>>;
     dirtyItemsForPartnerHybrid?: Array<Record<string, any>>;
+    allowAggregateHybridMatch?: boolean;
+    extraDirtyLotGroups?: Array<{
+      kioskName: string;
+      items: Array<Record<string, any>>;
+    }>;
     currentDataset: NormalizedDataset;
   },
 ): Promise<{
@@ -6103,10 +6109,21 @@ export async function reconcileMonthEndPartnerHybridFirestore(
   );
   const weeklyMonth = weeklyDoc?.[params.monthKey];
 
+  const computedOpening = computePartnerHybridOpeningStock({
+    monthKey: params.monthKey,
+    partnerLotRows: params.partnerHybridLotRows,
+    weeklyDoc,
+  });
+  const openingStockKg =
+    computedOpening > 0
+      ? computedOpening
+      : Number(weeklyMonth?.opening_stock || 0);
+
   const reconciliation = computePartnerHybridReconciliation({
     weeklyMonth,
     lotRowsForPartnerHybrid: params.partnerHybridLotRows,
     monthKey: params.monthKey,
+    openingStockKg,
   });
 
   if (!reconciliation.hasWeeklyReport) {
@@ -6115,7 +6132,7 @@ export async function reconcileMonthEndPartnerHybridFirestore(
     );
   }
 
-  if (!reconciliation.isMatched) {
+  if (!reconciliation.isMatched && !params.allowAggregateHybridMatch) {
     const fmtDiff = (v: number) => `${v > 0 ? "+" : ""}${v} Kg`;
     throw new Error(
       `Rekonsiliasi ditolak: Terdapat selisih untuk ${params.hybridName} bulan ${params.monthKey.toUpperCase()} — ` +
@@ -6135,6 +6152,19 @@ export async function reconcileMonthEndPartnerHybridFirestore(
       items: dirtyLots,
       currentDataset: params.currentDataset,
     });
+  }
+  for (const grp of params.extraDirtyLotGroups || []) {
+    const grpDirty = (grp.items || []).filter(
+      (i) => i.isNew || i.isEdited || String(i.condition || "").trim().toLowerCase() === "habis",
+    );
+    if (grpDirty.length > 0) {
+      await saveBatchActivityToFirestore(user, {
+        kioskName: grp.kioskName,
+        checkerName: params.checkerName,
+        items: grpDirty,
+        currentDataset: params.currentDataset,
+      });
+    }
   }
 
   // Atomic batch write updating weekly_partner_reports month status = "reconciled" + serverTimestamp()
