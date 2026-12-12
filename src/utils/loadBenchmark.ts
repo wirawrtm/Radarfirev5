@@ -15,6 +15,12 @@ import {
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
+import { isLocalDbOnlyMode } from "../localMode";
+import {
+  fetchLocalDbCollection,
+  fetchLocalDbDoc,
+  mutateLocalDb,
+} from "../services/localDbClient";
 import { cleanForMatch, safeParseFloat } from "./formatters";
 import {
   buildDepthMap,
@@ -400,6 +406,27 @@ export async function cleanupBenchmarkHybridDocs(
   const targetIds = new Set<string>();
   for (let i = 0; i < explicitCount; i += 1) {
     targetIds.add(makeBenchDocId(i));
+  }
+
+  if (isLocalDbOnlyMode() || !db) {
+    try {
+      const allHybrids = await fetchLocalDbCollection<Record<string, any>>("hybrids");
+      allHybrids.forEach((d) => {
+        const id = String(d?.doc_id || "");
+        if (id.startsWith(BENCH_PREFIX)) targetIds.add(id);
+      });
+      await mutateLocalDb(
+        Array.from(targetIds).map((id) => ({
+          type: "delete" as const,
+          colName: "hybrids",
+          docId: id,
+        })),
+      );
+      const after = await fetchLocalDbCollection<Record<string, any>>("hybrids");
+      return after.filter((d) => String(d?.doc_id || "").startsWith(BENCH_PREFIX)).length;
+    } catch {
+      return 0;
+    }
   }
 
   // Also sweep any stray docs created by interrupted earlier runs
@@ -797,20 +824,28 @@ export async function run200UserLoadBenchmark(
 
     let accessRuleIds: string[] = [];
     try {
-      const cachedAccessSnap = await getDocsFromCache(
-        query(collection(db, "access_rules"), limit(20)),
-      );
-      if (!cachedAccessSnap.empty) {
-        accessRuleIds = cachedAccessSnap.docs
-          .map((d) => d.id)
-          .filter((id) => id !== "__sku_meta__");
+      if (isLocalDbOnlyMode() || !db) {
+        const localRules = await fetchLocalDbCollection<Record<string, any>>("access_rules");
+        accessRuleIds = localRules
+          .slice(0, 20)
+          .map((d) => String(d?.doc_id || ""))
+          .filter((id) => id && id !== "__sku_meta__");
       } else {
-        const accessSnap = await getDocsFromServer(
+        const cachedAccessSnap = await getDocsFromCache(
           query(collection(db, "access_rules"), limit(20)),
         );
-        accessRuleIds = accessSnap.docs
-          .map((d) => d.id)
-          .filter((id) => id !== "__sku_meta__");
+        if (!cachedAccessSnap.empty) {
+          accessRuleIds = cachedAccessSnap.docs
+            .map((d) => d.id)
+            .filter((id) => id !== "__sku_meta__");
+        } else {
+          const accessSnap = await getDocsFromServer(
+            query(collection(db, "access_rules"), limit(20)),
+          );
+          accessRuleIds = accessSnap.docs
+            .map((d) => d.id)
+            .filter((id) => id !== "__sku_meta__");
+        }
       }
     } catch {
       accessRuleIds = ["business_analyst", "sales_agronomist", "business_solution"];
@@ -840,6 +875,10 @@ export async function run200UserLoadBenchmark(
       serverRoleCache.set(
         roleId,
         (async () => {
+          if (isLocalDbOnlyMode() || !db) {
+            await fetchLocalDbDoc("access_rules", roleId);
+            return true;
+          }
           try {
             const cached = await getDocFromCache(doc(db, "access_rules", roleId));
             if (cached.exists()) return true;
@@ -1001,9 +1040,15 @@ export async function run200UserLoadBenchmark(
       BENCHMARK_COLLECTIONS.map(async (colName) => {
         const t0 = performance.now();
         try {
-          const snap = await getDocsFromCache(collection(db, colName));
-          cachePerColDocs[colName] = snap.size;
-          totalCacheDocs += snap.size;
+          if (isLocalDbOnlyMode() || !db) {
+            const localDocs = await fetchLocalDbCollection(colName);
+            cachePerColDocs[colName] = localDocs.length;
+            totalCacheDocs += localDocs.length;
+          } else {
+            const snap = await getDocsFromCache(collection(db, colName));
+            cachePerColDocs[colName] = snap.size;
+            totalCacheDocs += snap.size;
+          }
         } catch {
           cachePerColDocs[colName] = 0;
         } finally {
@@ -1053,11 +1098,22 @@ export async function run200UserLoadBenchmark(
           });
           if (sig.retried) simulatedRetriesCount += 1;
 
-          const snap = await getDocsFromServer(
-            query(collection(db, colName), where("updatedAt", ">", sinceTs), limit(50)),
-          );
-          deltaPerColDocs[colName] = snap.size;
-          totalDeltaDocs += snap.size;
+          if (isLocalDbOnlyMode() || !db) {
+            const localDocs = await fetchLocalDbCollection<Record<string, any>>(colName);
+            const changed = localDocs.filter((d) => {
+              const u = d?.updatedAt;
+              const ms = typeof u?.toMillis === "function" ? u.toMillis() : 0;
+              return ms > sinceMs;
+            }).slice(0, 50);
+            deltaPerColDocs[colName] = changed.length;
+            totalDeltaDocs += changed.length;
+          } else {
+            const snap = await getDocsFromServer(
+              query(collection(db, colName), where("updatedAt", ">", sinceTs), limit(50)),
+            );
+            deltaPerColDocs[colName] = snap.size;
+            totalDeltaDocs += snap.size;
+          }
         } catch (err) {
           deltaPerColDocs[colName] = 0;
           if (errors.length < 5) {
@@ -1098,12 +1154,19 @@ export async function run200UserLoadBenchmark(
         BENCHMARK_COLLECTIONS.map(async (colName) => {
           const t0 = performance.now();
           try {
-            const snap = await getDocsFromServer(collection(db, colName));
-            fullPerColDocs[colName] = snap.size;
-            totalFullDocs += snap.size;
+            let docSize = 0;
+            if (isLocalDbOnlyMode() || !db) {
+              const localDocs = await fetchLocalDbCollection(colName);
+              docSize = localDocs.length;
+            } else {
+              const snap = await getDocsFromServer(collection(db, colName));
+              docSize = snap.size;
+            }
+            fullPerColDocs[colName] = docSize;
+            totalFullDocs += docSize;
             // Heavy payload bandwidth penalty under poor 3G/Edge signal
             if (networkMode === "worst_case") {
-              const payloadDelay = Math.min(4500, 1400 + snap.size * 1.2);
+              const payloadDelay = Math.min(4500, 1400 + docSize * 1.2);
               const sig = await simulatePoorSignalDelay({
                 mode: networkMode,
                 minMs: payloadDelay,
@@ -1181,7 +1244,7 @@ export async function run200UserLoadBenchmark(
 
     // STEP 4: Real 200-Doc Firestore CRUD Cycle in /hybrids (isolated BENCH_200_* docs)
     if (includeCrudWriteTest) {
-      const ownerUid = auth.currentUser?.uid || "public";
+      const ownerUid = (isLocalDbOnlyMode() ? null : auth?.currentUser?.uid) || "public";
       const benchIds = Array.from({ length: userCount }, (_, i) =>
         makeBenchDocId(i),
       );
@@ -1221,20 +1284,42 @@ export async function run200UserLoadBenchmark(
               });
               if (sig.retried) simulatedRetriesCount += 1;
 
-              const batch = writeBatch(db);
-              chunk.forEach((docId, idx) => {
-                const seq = chunkIdx * BENCH_BATCH_SIZE + idx + 1;
-                batch.set(doc(db, "hybrids", docId), {
-                  doc_id: docId,
-                  hybrid_name: `BENCHMARK HYBRID ${String(seq).padStart(3, "0")}`,
-                  sku: `BENCH-SKU-${String(seq).padStart(3, "0")}`,
-                  crop_type: "Field Corn",
-                  ownerUid,
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
+              if (isLocalDbOnlyMode() || !db) {
+                await mutateLocalDb(
+                  chunk.map((docId, idx) => {
+                    const seq = chunkIdx * BENCH_BATCH_SIZE + idx + 1;
+                    return {
+                      type: "set" as const,
+                      colName: "hybrids",
+                      docId,
+                      data: {
+                        doc_id: docId,
+                        hybrid_name: `BENCHMARK HYBRID ${String(seq).padStart(3, "0")}`,
+                        sku: `BENCH-SKU-${String(seq).padStart(3, "0")}`,
+                        crop_type: "Field Corn",
+                        ownerUid,
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp(),
+                      },
+                    };
+                  }),
+                );
+              } else {
+                const batch = writeBatch(db);
+                chunk.forEach((docId, idx) => {
+                  const seq = chunkIdx * BENCH_BATCH_SIZE + idx + 1;
+                  batch.set(doc(db, "hybrids", docId), {
+                    doc_id: docId,
+                    hybrid_name: `BENCHMARK HYBRID ${String(seq).padStart(3, "0")}`,
+                    sku: `BENCH-SKU-${String(seq).padStart(3, "0")}`,
+                    crop_type: "Field Corn",
+                    ownerUid,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
                 });
-              });
-              await batch.commit();
+                await batch.commit();
+              }
               createSuccessDocs += chunk.length;
             } catch (err) {
               createFailDocs += chunk.length;
@@ -1295,11 +1380,17 @@ export async function run200UserLoadBenchmark(
               });
               if (sig.retried) simulatedRetriesCount += 1;
 
-              const snap = await getDocFromServer(doc(db, "hybrids", docId));
-              if (snap.exists()) {
-                readSuccessDocs += 1;
+              if (isLocalDbOnlyMode() || !db) {
+                const localDoc = await fetchLocalDbDoc("hybrids", docId);
+                if (localDoc) readSuccessDocs += 1;
+                else readFailDocs += 1;
               } else {
-                readFailDocs += 1;
+                const snap = await getDocFromServer(doc(db, "hybrids", docId));
+                if (snap.exists()) {
+                  readSuccessDocs += 1;
+                } else {
+                  readFailDocs += 1;
+                }
               }
             } catch (err) {
               readFailDocs += 1;
@@ -1360,15 +1451,32 @@ export async function run200UserLoadBenchmark(
               });
               if (sig.retried) simulatedRetriesCount += 1;
 
-              const batch = writeBatch(db);
-              chunk.forEach((docId, idx) => {
-                const seq = chunkIdx * BENCH_BATCH_SIZE + idx + 1;
-                batch.update(doc(db, "hybrids", docId), {
-                  hybrid_name: `BENCHMARK HYBRID ${String(seq).padStart(3, "0")} UPDATED`,
-                  updatedAt: serverTimestamp(),
+              if (isLocalDbOnlyMode() || !db) {
+                await mutateLocalDb(
+                  chunk.map((docId, idx) => {
+                    const seq = chunkIdx * BENCH_BATCH_SIZE + idx + 1;
+                    return {
+                      type: "update" as const,
+                      colName: "hybrids",
+                      docId,
+                      data: {
+                        hybrid_name: `BENCHMARK HYBRID ${String(seq).padStart(3, "0")} UPDATED`,
+                        updatedAt: serverTimestamp(),
+                      },
+                    };
+                  }),
+                );
+              } else {
+                const batch = writeBatch(db);
+                chunk.forEach((docId, idx) => {
+                  const seq = chunkIdx * BENCH_BATCH_SIZE + idx + 1;
+                  batch.update(doc(db, "hybrids", docId), {
+                    hybrid_name: `BENCHMARK HYBRID ${String(seq).padStart(3, "0")} UPDATED`,
+                    updatedAt: serverTimestamp(),
+                  });
                 });
-              });
-              await batch.commit();
+                await batch.commit();
+              }
               updateSuccessDocs += chunk.length;
             } catch (err) {
               updateFailDocs += chunk.length;
@@ -1428,11 +1536,21 @@ export async function run200UserLoadBenchmark(
               });
               if (sig.retried) simulatedRetriesCount += 1;
 
-              const batch = writeBatch(db);
-              chunk.forEach((docId) => {
-                batch.delete(doc(db, "hybrids", docId));
-              });
-              await batch.commit();
+              if (isLocalDbOnlyMode() || !db) {
+                await mutateLocalDb(
+                  chunk.map((docId) => ({
+                    type: "delete" as const,
+                    colName: "hybrids",
+                    docId,
+                  })),
+                );
+              } else {
+                const batch = writeBatch(db);
+                chunk.forEach((docId) => {
+                  batch.delete(doc(db, "hybrids", docId));
+                });
+                await batch.commit();
+              }
               deleteSuccessDocs += chunk.length;
             } catch (err) {
               deleteFailDocs += chunk.length;
@@ -1512,7 +1630,7 @@ export async function run200UserLoadBenchmark(
       includeCrudWriteTest,
       includeFullCollectionColdRead,
       isOnlineAtRun: typeof navigator !== "undefined" ? navigator.onLine : true,
-      isAuthenticatedAdmin: Boolean(auth.currentUser),
+      isAuthenticatedAdmin: Boolean(isLocalDbOnlyMode() ? false : auth?.currentUser),
       operations,
       roleBreakdown,
       syncStrategies,

@@ -534,6 +534,13 @@ export async function checkHasRemoteUpdates(sinceMs: number): Promise<boolean> {
 }
 
 async function readColFromLocalCache<T>(colName: string, user: User | null): Promise<T[] | null> {
+  if (isLocalDbOnlyMode()) {
+    try {
+      return await fetchLocalDbCollection<T>(colName);
+    } catch {
+      return null;
+    }
+  }
   const idbDocs = await readCachedCollection<T>(colName);
   if (idbDocs !== null) {
     return idbDocs;
@@ -554,6 +561,13 @@ async function readColFromLocalCache<T>(colName: string, user: User | null): Pro
 export async function fetchAllFromCacheOnly(
   user: User | null,
 ): Promise<FirestoreAllData | null> {
+  if (isLocalDbOnlyMode()) {
+    try {
+      return await fetchAllFirestoreData(null);
+    } catch {
+      return null;
+    }
+  }
   const readCacheCol = async <T,>(colName: string): Promise<T[]> => {
     const cached = await readColFromLocalCache<T>(colName, user);
     return cached || [];
@@ -5889,7 +5903,7 @@ export async function saveWeeklyPartnerReportCellFirestore(
   }
 
   const reportDocId = buildWeeklyPartnerReportDocId(resolvedPartnerId, resolvedHybridId, cropYear);
-  const reportRef = doc(db, "weekly_partner_reports", reportDocId);
+  const reportRef = isLocalDbOnlyMode() ? null : doc(db, "weekly_partner_reports", reportDocId);
 
   // Cache-first existence & existing doc lookup (saves reads)
   let rawExisting: Record<string, any> | null = null;
@@ -5907,7 +5921,7 @@ export async function saveWeeklyPartnerReportCellFirestore(
       existsOnServer = true;
       rawExisting = { doc_id: reportDocId, ...localDoc };
     }
-  } else {
+  } else if (reportRef) {
     try {
       const localCached = await readCachedDoc<Record<string, any>>("weekly_partner_reports", reportDocId);
       if (localCached) {
@@ -6124,13 +6138,13 @@ export async function reconcileMonthEndPartnerHybridFirestore(
   }
 
   // Atomic batch write updating weekly_partner_reports month status = "reconciled" + serverTimestamp()
-  const reportRef = doc(db, "weekly_partner_reports", reportDocId);
+  const reportRef = isLocalDbOnlyMode() ? null : doc(db, "weekly_partner_reports", reportDocId);
   let existsOnServer = Boolean(weeklyDoc);
   if (!existsOnServer) {
     if (isLocalDbOnlyMode()) {
       const localDoc = await fetchLocalDbDoc("weekly_partner_reports", reportDocId);
       existsOnServer = Boolean(localDoc);
-    } else {
+    } else if (reportRef) {
       try {
         const localDoc = await readCachedDoc("weekly_partner_reports", reportDocId);
         if (localDoc) {
@@ -6203,7 +6217,7 @@ export async function reconcileMonthEndPartnerHybridFirestore(
           updatedAt: serverTimestamp(),
         });
       }
-    } else {
+    } else if (reportRef) {
       const batch = writeBatch(db);
       if (existsOnServer) {
         batch.update(reportRef, {
@@ -6439,10 +6453,10 @@ export async function recordUserLoginActivity(params: {
     if (isFirestoreQuotaCooldownActive()) return;
   }
 
-  const docRef = doc(db, "login_logs", docId);
+  const docRef = isLocalDbOnlyMode() ? null : doc(db, "login_logs", docId);
   try {
     await raceTimeout(
-      isLocalDbOnlyMode()
+      isLocalDbOnlyMode() || !docRef
         ? fsUpdateDoc(
             "login_logs",
             docId,

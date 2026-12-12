@@ -3,7 +3,6 @@ export async function onRequest(context) {
   const { request, env } = context;
   const url = new URL(request.url);
 
-  // Handle CORS Preflight
   if (request.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
@@ -16,15 +15,46 @@ export async function onRequest(context) {
     });
   }
 
-  // Determine backend URL from Cloudflare environment variable or active default
-  const defaultBackend = "https://ais-pre-5a6afjgobl6oxlzhzq46nb-961275344911.asia-southeast1.run.app";
-  const rawBackend = (env && env.BACKEND_URL) ? env.BACKEND_URL : defaultBackend;
-  const backendBase = rawBackend.replace(/\/+$/, "");
+  // Always handle /api/local-db/* via standalone client-side local DB on Cloudflare
+  // (using bundled /local_firestore_db.json + browser IndexedDB) instead of external servers or Firebase.
+  if (url.pathname.startsWith("/api/local-db")) {
+    return new Response(
+      JSON.stringify({
+        status: "static-client-db",
+        mode: "cloudflare-static",
+      }),
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": "*",
+        },
+      },
+    );
+  }
 
-  // Build target URL
+  const rawBackend = env && env.BACKEND_URL ? String(env.BACKEND_URL).trim() : "";
+  if (!rawBackend) {
+    return new Response(
+      JSON.stringify({
+        status: "static-client-db",
+        message: "Endpoint berjalan dalam mode lokal statis Cloudflare.",
+      }),
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": "*",
+        },
+      },
+    );
+  }
+
+  const backendBase = rawBackend.replace(/\/+$/, "");
   const targetUrl = new URL(url.pathname + url.search, backendBase);
 
-  // Prepare headers for proxying
   const forwardHeaders = new Headers(request.headers);
   forwardHeaders.set("Host", targetUrl.host);
   forwardHeaders.delete("cf-connecting-ip");
@@ -33,7 +63,6 @@ export async function onRequest(context) {
   forwardHeaders.delete("cf-visitor");
 
   const isGetOrHead = request.method === "GET" || request.method === "HEAD";
-
   const fetchOptions = {
     method: request.method,
     headers: forwardHeaders,
@@ -43,14 +72,13 @@ export async function onRequest(context) {
   if (!isGetOrHead) {
     try {
       fetchOptions.body = await request.arrayBuffer();
-    } catch (e) {
-      // Body might be empty or already consumed
+    } catch {
+      // ignore
     }
   }
 
   try {
     const backendResponse = await fetch(targetUrl.toString(), fetchOptions);
-
     const responseHeaders = new Headers(backendResponse.headers);
     responseHeaders.set("Access-Control-Allow-Origin", "*");
     responseHeaders.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
@@ -74,7 +102,7 @@ export async function onRequest(context) {
           "Content-Type": "application/json",
           "Access-Control-Allow-Origin": "*",
         },
-      }
+      },
     );
   }
 }

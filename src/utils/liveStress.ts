@@ -1,5 +1,7 @@
 import { doc, getDocFromCache } from "firebase/firestore";
 import { db } from "../firebase";
+import { isLocalDbOnlyMode } from "../localMode";
+import { fetchLocalDbDoc } from "../services/localDbClient";
 import {
   buildVirtualUserProfiles,
   hydrateSingleUserSession,
@@ -225,6 +227,17 @@ export function startLiveStress(params: {
     const ruleId =
       virtualProfiles[profileCursor % Math.max(1, virtualProfiles.length)]
         ?.accessRuleDocId || "business_analyst";
+
+    if (isLocalDbOnlyMode() || !db) {
+      Promise.all([
+        fetchLocalDbDoc("access_rules", ruleId).catch(() => null),
+        fetchLocalDbDoc("access_rules", ruleId).catch(() => null),
+      ]).then(() => {
+        if (!state.isActive) return;
+        state.backgroundReadsSent += 2;
+      });
+      return;
+    }
 
     Promise.all([
       getDocFromCache(doc(db, "access_rules", ruleId)).catch(() => null),

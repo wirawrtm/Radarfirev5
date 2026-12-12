@@ -8,6 +8,7 @@ import { EmployeeEditModal } from "../modals/EmployeeEditModal";
 import { EmployeeDeleteModal } from "../modals/EmployeeDeleteModal";
 import { StickyHorizontalScroll } from "../common/StickyHorizontalScroll";
 import { useFirebase } from "../../contexts/FirebaseContext";
+import { isLocalDbOnlyMode } from "../../localMode";
 import {
   buildDefaultWeekConfig,
   buildNormalizedCollections,
@@ -4623,48 +4624,52 @@ export const TempTab: React.FC<TempTabProps> = ({
               <span className="material-symbols-outlined text-[15px] text-emerald-600">sync</span>
               Muat Ulang Penuh
             </button>
-            <button
-              type="button"
-              onClick={handleCopyFirestoreRules}
-              className="h-9 px-3 rounded-xl bg-white border border-[#e0e0fa] hover:bg-[#f4f2ff] text-[#181a2c] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              title="Salin seluruh isi firestore.rules ke clipboard"
-            >
-              <span className="material-symbols-outlined text-[15px] text-primary">
-                {copiedRules ? "check" : "content_copy"}
-              </span>
-              {copiedRules ? "Tersalin!" : "Copy Rules"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowRulesPanel((v) => !v)}
-              className={`h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                needsRulesPublish || firestoreRulesAlert
-                  ? "bg-amber-100 border-amber-300 hover:bg-amber-200 text-amber-900"
-                  : "bg-[#f4f2ff] border-[#e0e0fa] hover:bg-[#e6e6ff] text-primary"
-              }`}
-              title="Tampilkan atau sembunyikan isi firestore.rules"
-            >
-              <span className="material-symbols-outlined text-[15px]">
-                {showRulesPanel ? "expand_less" : needsRulesPublish || firestoreRulesAlert ? "notifications_active" : "security"}
-              </span>
-              {showRulesPanel ? "Tutup Rules" : needsRulesPublish || firestoreRulesAlert ? "Update Rules" : "Lihat Rules"}
-            </button>
-            {isAuthorizedFirebase && (
-              <button
-                type="button"
-                disabled={isMigrating}
-                onClick={() => disconnectGoogle()}
-                className="h-9 px-3 rounded-xl bg-white border border-[#e0e0fa] hover:bg-red-50 hover:text-red-600 text-[#434655] text-xs font-semibold whitespace-nowrap cursor-pointer"
-              >
-                Putuskan
-              </button>
+            {!isLocalDbOnlyMode() && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleCopyFirestoreRules}
+                  className="h-9 px-3 rounded-xl bg-white border border-[#e0e0fa] hover:bg-[#f4f2ff] text-[#181a2c] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  title="Salin seluruh isi firestore.rules ke clipboard"
+                >
+                  <span className="material-symbols-outlined text-[15px] text-primary">
+                    {copiedRules ? "check" : "content_copy"}
+                  </span>
+                  {copiedRules ? "Tersalin!" : "Copy Rules"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowRulesPanel((v) => !v)}
+                  className={`h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                    needsRulesPublish || firestoreRulesAlert
+                      ? "bg-amber-100 border-amber-300 hover:bg-amber-200 text-amber-900"
+                      : "bg-[#f4f2ff] border-[#e0e0fa] hover:bg-[#e6e6ff] text-primary"
+                  }`}
+                  title="Tampilkan atau sembunyikan isi firestore.rules"
+                >
+                  <span className="material-symbols-outlined text-[15px]">
+                    {showRulesPanel ? "expand_less" : needsRulesPublish || firestoreRulesAlert ? "notifications_active" : "security"}
+                  </span>
+                  {showRulesPanel ? "Tutup Rules" : needsRulesPublish || firestoreRulesAlert ? "Update Rules" : "Lihat Rules"}
+                </button>
+                {isAuthorizedFirebase && (
+                  <button
+                    type="button"
+                    disabled={isMigrating}
+                    onClick={() => disconnectGoogle()}
+                    className="h-9 px-3 rounded-xl bg-white border border-[#e0e0fa] hover:bg-red-50 hover:text-red-600 text-[#434655] text-xs font-semibold whitespace-nowrap cursor-pointer"
+                  >
+                    Putuskan
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
       </div>
 
       {/* Expandable firestore.rules Panel for Easy Copy & Publish */}
-      {showRulesPanel && (
+      {!isLocalDbOnlyMode() && showRulesPanel && (
         <div className="bg-white rounded-2xl border border-[#e0e0fa] overflow-hidden shadow-sm">
           <div className="px-4 py-3 bg-[#f4f2ff]/70 border-b border-[#e0e0fa] flex flex-wrap items-center justify-between gap-2">
             <div>

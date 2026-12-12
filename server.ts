@@ -129,7 +129,12 @@ app.use((req, _res, next) => {
 app.get("/api/local-db/all", (_req, res) => {
   try {
     const store = getAllLocalFirestoreCollections();
-    return res.json({ status: "success", meta: store._meta, collections: store.collections });
+    return res.json({
+      status: "success",
+      source: "express-local-db",
+      meta: store._meta,
+      collections: store.collections,
+    });
   } catch (err: any) {
     return res.status(500).json({ status: "error", message: err?.message || String(err) });
   }

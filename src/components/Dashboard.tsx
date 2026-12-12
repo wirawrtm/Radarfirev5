@@ -91,6 +91,7 @@ import {
 import firestoreRulesText from "../../firestore.rules?raw";
 import firebaseConfig from "../firebaseConfig";
 import { isFirestorePermissionError } from "../firebase";
+import { isLocalDbOnlyMode } from "../localMode";
 import {
   clearHomeUnsavedDraftsForKiosk,
   enqueueOfflineActivity,
@@ -7338,7 +7339,7 @@ const Dashboard = ({
                     <span>Perlu Refresh</span>
                   )}
                 </button>
-                {(firestoreReadError || isFirestoreQuotaExceeded || firestoreRulesAlert || needsRulesPublish) && (
+                {(firestoreReadError || (!isLocalDbOnlyMode() && (isFirestoreQuotaExceeded || firestoreRulesAlert || needsRulesPublish))) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -7347,20 +7348,28 @@ const Dashboard = ({
                       }
                     }}
                     className={`relative h-8 px-2.5 gap-1 inline-flex items-center justify-center rounded-lg border text-[11px] font-bold transition-all cursor-pointer shadow-sm ${
-                      isFirestoreQuotaExceeded
+                      !isLocalDbOnlyMode() && isFirestoreQuotaExceeded
                         ? "border-rose-300 bg-rose-500 hover:bg-rose-400 text-white"
                         : "border-amber-300 bg-amber-400 hover:bg-amber-300 text-[#181a2c]"
                     }`}
                     title={
-                      isFirestoreQuotaExceeded
-                        ? `Kuota harian Firestore project ${firebaseConfig.projectId} sedang habis`
-                        : "Skrip firestore.rules perlu diperbarui / dipublikasikan di Firebase Console"
+                      isLocalDbOnlyMode()
+                        ? "Terjadi kendala saat memuat database lokal"
+                        : isFirestoreQuotaExceeded
+                          ? `Kuota harian Firestore project ${firebaseConfig.projectId} sedang habis`
+                          : "Skrip firestore.rules perlu diperbarui / dipublikasikan di Firebase Console"
                     }
                   >
                     <span className="material-symbols-outlined text-[15px]">
-                      {isFirestoreQuotaExceeded ? "data_alert" : "notifications_active"}
+                      {!isLocalDbOnlyMode() && isFirestoreQuotaExceeded ? "data_alert" : "notifications_active"}
                     </span>
-                    <span>{isFirestoreQuotaExceeded ? "Kuota Habis" : "Update Rules"}</span>
+                    <span>
+                      {isLocalDbOnlyMode()
+                        ? "Database Lokal"
+                        : isFirestoreQuotaExceeded
+                          ? "Kuota Habis"
+                          : "Update Rules"}
+                    </span>
                   </button>
                 )}
                 {!userData?.isPublic && (
@@ -7521,8 +7530,34 @@ const Dashboard = ({
         </div>
       )}
 
-      {(firestoreReadError || isFirestoreQuotaExceeded || firestoreRulesAlert || needsRulesPublish) && (
-        isFirestoreQuotaExceeded ? (
+      {(firestoreReadError || (!isLocalDbOnlyMode() && (isFirestoreQuotaExceeded || firestoreRulesAlert || needsRulesPublish))) && (
+        isLocalDbOnlyMode() ? (
+          <div className="mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs">
+              <span className="material-symbols-outlined text-amber-600 text-lg shrink-0 mt-0.5">
+                database
+              </span>
+              <div>
+                <p className="font-bold">
+                  Peringatan Database Lokal
+                </p>
+                <p className="text-amber-800 mt-0.5">
+                  {firestoreReadError || "Terjadi kendala saat memuat database lokal."}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => retryFirestoreSync()}
+                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[14px]">refresh</span>
+                Muat Ulang
+              </button>
+            </div>
+          </div>
+        ) : isFirestoreQuotaExceeded ? (
           <div className="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 text-xs">
               <span className="material-symbols-outlined text-rose-600 text-lg shrink-0 mt-0.5">
@@ -7653,16 +7688,24 @@ const Dashboard = ({
             </span>
             <div>
               <p className="font-bold">
-                Database Firebase Aktif Masih Kosong (0 Dokumen)
+                {isLocalDbOnlyMode()
+                  ? "Database Lokal Masih Kosong (0 Dokumen)"
+                  : "Database Firebase Aktif Masih Kosong (0 Dokumen)"}
               </p>
               <p className="text-slate-600 mt-0.5">
-                Aplikasi membaca langsung dari Firebase Project{" "}
-                <span className="font-mono font-semibold text-slate-800">{firebaseConfig.projectId}</span>{" "}
-                (Database{" "}
-                <span className="font-mono font-semibold text-slate-800">
-                  {firebaseConfig.firestoreDatabaseId || "(default)"}
-                </span>
-                ) yang saat ini belum memiliki dokumen. Silakan muat ulang atau tambahkan data melalui tab Database.
+                {isLocalDbOnlyMode() ? (
+                  "Aplikasi berjalan dalam mode database lokal (tanpa koneksi Firebase). Silakan muat ulang atau tambahkan data melalui tab Database."
+                ) : (
+                  <>
+                    Aplikasi membaca langsung dari Firebase Project{" "}
+                    <span className="font-mono font-semibold text-slate-800">{firebaseConfig.projectId}</span>{" "}
+                    (Database{" "}
+                    <span className="font-mono font-semibold text-slate-800">
+                      {firebaseConfig.firestoreDatabaseId || "(default)"}
+                    </span>
+                    ) yang saat ini belum memiliki dokumen. Silakan muat ulang atau tambahkan data melalui tab Database.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -7676,7 +7719,7 @@ const Dashboard = ({
               className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer disabled:opacity-50"
             >
               <span className="material-symbols-outlined text-[14px]">refresh</span>
-              Muat Ulang Firestore
+              {isLocalDbOnlyMode() ? "Muat Ulang Database" : "Muat Ulang Firestore"}
             </button>
           </div>
         </div>

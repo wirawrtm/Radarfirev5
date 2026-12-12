@@ -1,9 +1,10 @@
-import { initializeApp } from "firebase/app";
+import { initializeApp, type FirebaseApp } from "firebase/app";
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
   signOut,
+  type Auth,
   type User,
 } from "firebase/auth";
 import {
@@ -17,7 +18,9 @@ import {
 import firebaseConfig from "./firebaseConfig";
 import { isLocalDbOnlyMode } from "./localMode";
 
-const app = initializeApp(firebaseConfig);
+const LOCAL_ONLY = isLocalDbOnlyMode();
+
+const app: FirebaseApp | null = LOCAL_ONLY ? null : initializeApp(firebaseConfig);
 const customDatabaseId =
   firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== "(default)"
     ? firebaseConfig.firestoreDatabaseId
@@ -28,30 +31,41 @@ const customDatabaseId =
  * IndexedDB / multi-tab lease corruption (INTERNAL ASSERTION FAILED ID: b815 / 90f9).
  * Persistent offline & delta caching is handled cleanly by src/utils/firestoreLocalCache.ts.
  */
-function createFirestoreClient(): Firestore {
+function createFirestoreClient(firebaseApp: FirebaseApp): Firestore {
   try {
     return customDatabaseId
       ? initializeFirestore(
-          app,
+          firebaseApp,
           {
             localCache: memoryLocalCache(),
             experimentalAutoDetectLongPolling: true,
           },
           customDatabaseId,
         )
-      : initializeFirestore(app, {
+      : initializeFirestore(firebaseApp, {
           localCache: memoryLocalCache(),
           experimentalAutoDetectLongPolling: true,
         });
   } catch {
-    return customDatabaseId ? getFirestore(app, customDatabaseId) : getFirestore(app);
+    return customDatabaseId
+      ? getFirestore(firebaseApp, customDatabaseId)
+      : getFirestore(firebaseApp);
   }
 }
 
-export const db = createFirestoreClient();
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
+export const db: Firestore = LOCAL_ONLY || !app
+  ? (null as unknown as Firestore)
+  : createFirestoreClient(app);
+export const auth: Auth = LOCAL_ONLY || !app
+  ? (null as unknown as Auth)
+  : getAuth(app);
+export const googleProvider: GoogleAuthProvider = LOCAL_ONLY
+  ? (null as unknown as GoogleAuthProvider)
+  : (() => {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      return provider;
+    })();
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = "villatama11@gmail.com";
 export const BOOTSTRAPPED_ADMIN_EMAILS = [
@@ -173,13 +187,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: message,
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        auth?.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -200,6 +214,9 @@ export function handleFirestoreError(
 }
 
 async function probeFirestoreRestReachable(): Promise<boolean> {
+  if (isLocalDbOnlyMode()) {
+    return true;
+  }
   if (isFirestoreQuotaCooldownActive()) {
     return true;
   }
@@ -207,7 +224,7 @@ async function probeFirestoreRestReachable(): Promise<boolean> {
     const dbId = firebaseConfig.firestoreDatabaseId || "(default)";
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/access_rules?pageSize=1`;
     const headers: Record<string, string> = {};
-    const current = auth.currentUser;
+    const current = auth?.currentUser;
     if (current) {
       try {
         const token = await current.getIdToken();

@@ -260,7 +260,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   useEffect(() => {
-    if (isLocalDbOnlyMode()) {
+    if (isLocalDbOnlyMode() || !auth) {
       setAuthError(null);
       setFirebaseUser(null);
       setIsAuthReady(true);
@@ -330,7 +330,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
         }
 
-        const current = auth.currentUser;
+        const current = isLocalDbOnlyMode() ? null : auth?.currentUser || null;
         const verifiedAdmin =
           current && current.emailVerified && isBootstrappedAdminEmail(current.email)
             ? current
@@ -696,7 +696,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     let failed = 0;
 
     try {
-      const current = auth.currentUser;
+      const current = isLocalDbOnlyMode() ? null : auth?.currentUser || null;
       const dataset = firestoreDatasetRef.current || EMPTY_DATASET;
 
       for (const entry of queue) {
@@ -741,7 +741,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       dataset: NormalizedDataset,
       accessRules: Record<string, Record<string, boolean>>,
     ) => {
-      const current = auth.currentUser;
+      const current = isLocalDbOnlyMode() ? null : auth?.currentUser || null;
       setIsMigrating(true);
       setMigrationStage("Menyiapkan sinkronisasi ke Firestore...");
       try {
@@ -762,6 +762,28 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const syncFromSourceToFirestore = useCallback(async (): Promise<{ totalDocs: number }> => {
+    if (isLocalDbOnlyMode()) {
+      setIsMigrating(true);
+      setMigrationStage("Memuat ulang database lokal...");
+      try {
+        const loaded = await reloadFromFirestore({ forceFull: true });
+        const ds = loaded || firestoreDatasetRef.current || EMPTY_DATASET;
+        const totalDocs =
+          ds.employees.length +
+          ds.partners.length +
+          ds.hybrids.length +
+          ds.lots.length +
+          ds.dr_shipments.length +
+          ds.opname_logs.length +
+          (ds.week_configs?.length || 0) +
+          (ds.weekly_commitments?.length || 0) +
+          (ds.weekly_partner_reports?.length || 0);
+        return { totalDocs };
+      } finally {
+        setIsMigrating(false);
+        setMigrationStage(null);
+      }
+    }
     setIsMigrating(true);
     setMigrationStage("Menarik database dari Google Sheets...");
     try {
@@ -803,7 +825,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ? src.accessRules
           : DEFAULT_ACCESS_RULES;
 
-      const current = auth.currentUser;
+      const current = auth?.currentUser || null;
       const res = await migrateNormalizedDatasetToFirestore(
         current,
         normalized,
@@ -1009,7 +1031,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [firestoreDataset?.week_configs]);
 
   const saveWeekConfig = useCallback(async (config: WeekConfigFsDoc): Promise<WeekConfigFsDoc> => {
-    const current = auth.currentUser;
+    const current = isLocalDbOnlyMode() ? null : auth?.currentUser || null;
     const saved = await saveWeekConfigFirestore(current, config);
     setFirestoreDataset((prev) => {
       const base = prev || EMPTY_DATASET;
@@ -1044,7 +1066,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       openingStock?: number;
       cropYear?: string;
     }): Promise<WeeklyPartnerReportFsDoc> => {
-      const current = auth.currentUser;
+      const current = isLocalDbOnlyMode() ? null : auth?.currentUser || null;
       const datasetSnapshot = firestoreDatasetRef.current || EMPTY_DATASET;
       const result = await saveWeeklyPartnerReportCellFirestore(current, {
         ...params,
@@ -1097,7 +1119,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       reportDoc: WeeklyPartnerReportFsDoc;
       reconciliation: PartnerHybridReconciliationResult;
     }> => {
-      const current = auth.currentUser;
+      const current = isLocalDbOnlyMode() ? null : auth?.currentUser || null;
       const datasetSnapshot = firestoreDatasetRef.current || EMPTY_DATASET;
       const result = await reconcileMonthEndPartnerHybridFirestore(current, {
         ...params,
