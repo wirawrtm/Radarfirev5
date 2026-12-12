@@ -17,6 +17,7 @@ import {
 import { removeCachedDocs } from "../utils/firestoreLocalCache";
 import firebaseConfig from "../firebaseConfig";
 import firestoreRulesText from "../../firestore.rules?raw";
+import { isLocalDbOnlyMode } from "../localMode";
 import {
   checkHasRemoteUpdates,
   ensureUserBootstrap,
@@ -259,6 +260,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   useEffect(() => {
+    if (isLocalDbOnlyMode()) {
+      setAuthError(null);
+      setFirebaseUser(null);
+      setIsAuthReady(true);
+      setIsFirestoreConnected(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, (user) => {
       if (user && (!user.emailVerified || !isBootstrappedAdminEmail(user.email))) {
         setAuthError(
@@ -292,6 +300,36 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       const runReload = async (): Promise<NormalizedDataset | null> => {
+        if (isLocalDbOnlyMode()) {
+          setIsLoadingFirestore(true);
+          try {
+            setFirestoreRulesAlert(null);
+            const data = await fetchAllFirestoreData(null, options);
+            setFirestoreReadError(null);
+            setIsFirestoreQuotaExceeded(false);
+            setSyncMode(data.syncMode || "full");
+            setLastSyncAt(getLastSyncTimestampMs());
+            setIsFirestoreConnected(true);
+            setNeedsRefresh(false);
+            setRefreshReason(null);
+            setFirestoreDataset(data.dataset);
+            if (Object.keys(data.accessRules).length > 0) {
+              setFirestoreAccessRules(data.accessRules);
+            }
+            return data.dataset;
+          } catch (err: any) {
+            setIsFirestoreConnected(false);
+            setFirestoreReadError(
+              `Gagal membaca database lokal: ${err?.message || "Unknown error"}`,
+            );
+            setFirestoreDataset((prev) => prev || EMPTY_DATASET);
+            return firestoreDatasetRef.current || null;
+          } finally {
+            setIsLoadingFirestore(false);
+            reloadInFlightRef.current = null;
+          }
+        }
+
         const current = auth.currentUser;
         const verifiedAdmin =
           current && current.emailVerified && isBootstrappedAdminEmail(current.email)
@@ -559,20 +597,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const isEditedMonth = Boolean(item[`edited_${key}`]);
             const rawVal = Number(item[key]);
             const val = Number.isFinite(rawVal) ? rawVal : 0;
-            const itemWeeks = sanitizeWeeksMap(item[`weeks_${key}`]);
             const prevCell = existingLog?.[key];
-            const existingWeeks = sanitizeWeeksMap(prevCell?.weeks);
-            const mergedWeeks = sanitizeWeeksMap({
-              ...(existingWeeks || {}),
-              ...(itemWeeks || {}),
-            });
             const hasVal =
               item[key] !== undefined &&
               item[key] !== null &&
               String(item[key]).trim() !== "" &&
-              (val > 0 || isEditedMonth || Boolean(itemWeeks));
+              (val > 0 || isEditedMonth);
 
-            if (hasVal || prevCell || mergedWeeks) {
+            if (hasVal || prevCell) {
               const updSource =
                 item[`upd_${key}`] !== undefined && String(item[`upd_${key}`]).trim() !== ""
                   ? item[`upd_${key}`]
@@ -580,72 +612,24 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
               const prevStockNum = prevVal ?? 0;
 
-              if (mergedWeeks && (itemWeeks || (!isEditedMonth && existingWeeks))) {
-                const syncedWeeks =
-                  !itemWeeks && existingWeeks
-                    ? recalculateWeeksIdle(mergedWeeks, prevStockNum) || mergedWeeks
-                    : mergedWeeks;
-                const rolled = rollupMonthCellFromWeeks(
-                  syncedWeeks,
-                  normalizeOpnameUpdatedBy(updSource),
-                  prevStockNum,
-                );
-                if (rolled) {
-                  monthPayload[key] = rolled;
-                  prevVal = computeCellEndingStock(rolled, prevStockNum);
-                  return;
-                }
-              }
-
-              if (!isEditedMonth && !itemWeeks && prevCell) {
-                const preservedIn = Math.max(0, Number(prevCell.in) || 0);
-                const preservedPog = Math.max(0, Number(prevCell.pog) || 0);
-                const preservedIdle =
-                  preservedIn === 0 && preservedPog === 0 && prevVal === null
-                    ? Number((Number(prevCell.idle) || 0).toFixed(4))
-                    : Number((prevStockNum - preservedPog).toFixed(4));
+              if (!isEditedMonth && prevCell) {
                 const preservedCell: MonthlyOpnameCell = {
-                  in: preservedIn,
-                  idle: preservedIdle,
-                  pog: preservedPog,
+                  stock: computeCellEndingStock(prevCell, prevStockNum),
                   updated_by: normalizeOpnameUpdatedBy(prevCell.updated_by || updSource),
-                  ...(mergedWeeks ? { weeks: mergedWeeks } : {}),
                 };
                 monthPayload[key] = preservedCell;
-                prevVal = computeCellEndingStock(preservedCell, prevStockNum);
+                prevVal = preservedCell.stock;
                 return;
               }
 
               const prevCellEnding = prevCell ? computeCellEndingStock(prevCell, prevStockNum) : 0;
               const qty = hasVal ? Math.max(0, val) : Math.max(0, prevCellEnding);
-              const rawInVal = Number(item[`in_${key}`]);
-              const hasItemIn = item[`in_${key}`] !== undefined && Number.isFinite(rawInVal);
-              const inKg =
-                (isEditedMonth || Boolean(item[`has_${key}`])) && hasItemIn
-                  ? Math.max(0, rawInVal)
-                  : prevVal === null
-                    ? qty
-                    : qty > prevVal
-                      ? qty - prevVal
-                      : 0;
-              const rawPogVal = Number(item[`pog_${key}`]);
-              const hasItemPog = item[`pog_${key}`] !== undefined && Number.isFinite(rawPogVal);
-              const pogKg =
-                (isEditedMonth || Boolean(item[`has_${key}`])) && hasItemPog
-                  ? Math.max(0, rawPogVal)
-                  : prevVal !== null && qty < prevVal
-                    ? prevVal - qty
-                    : 0;
-              const idleKg = Number((prevStockNum - pogKg).toFixed(4));
               const nextCell: MonthlyOpnameCell = {
-                in: inKg,
-                idle: idleKg,
-                pog: pogKg,
+                stock: Number(Math.max(0, Math.min(100000000, qty)).toFixed(4)),
                 updated_by: normalizeOpnameUpdatedBy(updSource),
-                ...(mergedWeeks ? { weeks: mergedWeeks } : {}),
               };
               monthPayload[key] = nextCell;
-              prevVal = computeCellEndingStock(nextCell, prevStockNum);
+              prevVal = nextCell.stock;
             } else {
               monthPayload[key] = null;
             }
@@ -875,6 +859,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Smart Refresh Reminder triggers (quota-safe: local checks + throttled 5m focus probe)
   useEffect(() => {
+    if (isLocalDbOnlyMode()) return;
     if (!isOnline) {
       wasOfflineRef.current = true;
       return;
@@ -902,6 +887,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [isOnline, syncMode, firestoreReadError, isFirestoreQuotaExceeded, reloadFromFirestore]);
 
   useEffect(() => {
+    if (isLocalDbOnlyMode()) return;
     if (!isAuthReady || !isOnline) return;
 
     const STALE_THRESHOLD_MS = 30 * 60 * 1000;
@@ -995,6 +981,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setAuthError(null);
     try {
       const user = await signInWithGooglePopup();
+      if (isLocalDbOnlyMode()) {
+        setFirebaseUser(user);
+        return user;
+      }
       await ensureUserBootstrap(user);
       return user;
     } catch (err: any) {
@@ -1196,7 +1186,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         (firestoreDataset.weekly_partner_reports?.length || 0) > 0),
   );
 
-  const needsRulesPublish = confirmedRulesHash !== CURRENT_RULES_FINGERPRINT;
+  const needsRulesPublish = isLocalDbOnlyMode()
+    ? false
+    : confirmedRulesHash !== CURRENT_RULES_FINGERPRINT;
 
   const contextValue = useMemo<FirebaseContextValue>(
     () => ({

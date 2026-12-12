@@ -28,6 +28,7 @@ import {
   toStrictDivision,
   WEEK_KEYS,
   type FiscalMonthKey,
+  type MonthlyOpnameCell,
   type OpnameUpdatedBy,
   type WeekConfigFsDoc,
   type WeekKey,
@@ -159,14 +160,6 @@ const PERIOD_ISO = [
   "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12",
 ];
 
-type MonthlyOpnameCell = {
-  in: number;
-  idle: number;
-  pog: number;
-  updated_by: OpnameUpdatedBy;
-  weeks?: Partial<Record<WeekKey, WeeklyOpnameCell>>;
-};
-
 const FISCAL_MONTH_COLS: Array<{
   key: "apr" | "mei" | "jun" | "jul" | "ags" | "sep" | "okt" | "nov" | "des" | "jan" | "feb" | "mar";
   label: string;
@@ -280,7 +273,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     dir: "asc",
   });
   const [opnameMetricView, setOpnameMetricView] = useState<
-    "combined" | "in" | "idle" | "pog" | "updated_by"
+    "combined" | "stock" | "updated_by"
   >("combined");
   const [weeklyReportFocusMonth, setWeeklyReportFocusMonth] = useState<"all" | FiscalMonthKey>("all");
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -1166,7 +1159,6 @@ export const TempTab: React.FC<TempTabProps> = ({
     }> = [];
 
     Array.from(invMap.values()).forEach((inv) => {
-      let prev: number | null = null;
       let firstIdx = -1;
       let lastIdx = -1;
 
@@ -1177,45 +1169,21 @@ export const TempTab: React.FC<TempTabProps> = ({
 
       FISCAL_MONTH_COLS.forEach(({ key, mIdx }) => {
         if (!inv._mHas[mIdx]) return;
-        const qty = inv._mVals[mIdx] || 0;
+        const qty = Math.max(0, Number((inv._mVals[mIdx] || 0).toFixed(4)));
         if (firstIdx === -1) firstIdx = mIdx;
         lastIdx = mIdx;
-        const prevStockNum = prev ?? 0;
-
-        if (inv._mWeeks[mIdx]) {
-          const rolled = rollupMonthCellFromWeeks(
-            inv._mWeeks[mIdx],
-            normalizeOpnameUpdatedBy(inv._mUpd[mIdx]),
-            prevStockNum,
-          );
-          if (rolled) {
-            monthCells[key] = rolled;
-            prev = computeCellEndingStock(rolled, prevStockNum);
-            return;
-          }
-        }
-
-        const inKg = prev === null ? qty : qty > prev ? qty - prev : 0;
-        const pogKg = prev !== null && qty < prev ? prev - qty : 0;
-        const idleKg = Number((prevStockNum - pogKg).toFixed(4));
 
         monthCells[key] = {
-          in: inKg,
-          idle: idleKg,
-          pog: pogKg,
+          stock: qty,
           updated_by: normalizeOpnameUpdatedBy(inv._mUpd[mIdx]),
-          ...(inv._mWeeks[mIdx] ? { weeks: inv._mWeeks[mIdx] } : {}),
         };
-        prev = qty;
       });
 
       if (firstIdx !== -1 && lastIdx !== -1) {
         inv.last_checker_id = inv._mCheckerId[lastIdx] || inv.last_checker_id;
       } else {
         monthCells.apr = {
-          in: inv.stock_qty_kg,
-          idle: 0,
-          pog: 0,
+          stock: Math.max(0, Number((inv.stock_qty_kg || 0).toFixed(4))),
           updated_by: "sales",
         };
       }
@@ -1402,14 +1370,13 @@ export const TempTab: React.FC<TempTabProps> = ({
         const wm = val as WeeklyPartnerReportMonth;
         return [`IN: ${wm.total_in} · POG: ${wm.total_pog} · End: ${wm.ending_stock} · ${wm.status}`];
       }
-      if (val && typeof val === "object" && "idle" in val) {
+      if (val && typeof val === "object" && ("stock" in val || "idle" in val)) {
         const c = val as MonthlyOpnameCell;
+        const stk = computeCellEndingStock(c, 0);
         const upd = normalizeOpnameUpdatedBy(c.updated_by);
-        if (opnameMetricView === "in") return [String(c.in)];
-        if (opnameMetricView === "idle") return [String(c.idle)];
-        if (opnameMetricView === "pog") return [String(c.pog)];
+        if (opnameMetricView === "stock") return [String(stk)];
         if (opnameMetricView === "updated_by") return [upd];
-        return [`In: ${c.in} · Idle: ${c.idle} · POG: ${c.pog} · ${upd}`];
+        return [`Stock: ${stk} Kg · ${upd}`];
       }
       if (val === null || val === undefined || String(val).trim() === "") {
         return ["(Kosong)"];
@@ -1441,10 +1408,11 @@ export const TempTab: React.FC<TempTabProps> = ({
                 .toLowerCase()
                 .includes(q);
             }
-            if (v && typeof v === "object" && "idle" in v) {
+            if (v && typeof v === "object" && ("stock" in v || "idle" in v)) {
               const c = v as MonthlyOpnameCell;
+              const stk = computeCellEndingStock(c, 0);
               const upd = normalizeOpnameUpdatedBy(c.updated_by);
-              return `${c.in} ${c.idle} ${c.pog} ${upd}`.toLowerCase().includes(q);
+              return `${stk} ${upd}`.toLowerCase().includes(q);
             }
             const strVal = String(v ?? "").toLowerCase();
             const tooltipVal = (idTooltipMap[String(v)] || "").toLowerCase();
@@ -1470,19 +1438,16 @@ export const TempTab: React.FC<TempTabProps> = ({
                   (idTooltipMap[String(id)] || "").toLowerCase().includes(query),
               );
             if (!arrMatch) return false;
-          } else if (val && typeof val === "object" && "idle" in val) {
+          } else if (val && typeof val === "object" && ("stock" in val || "idle" in val)) {
             const cell = val as MonthlyOpnameCell;
+            const stk = computeCellEndingStock(cell, 0);
             const upd = normalizeOpnameUpdatedBy(cell.updated_by);
             const cellStr =
-              opnameMetricView === "in"
-                ? `${cell.in}`
-                : opnameMetricView === "idle"
-                  ? `${cell.idle}`
-                  : opnameMetricView === "pog"
-                    ? `${cell.pog}`
-                    : opnameMetricView === "updated_by"
-                      ? upd
-                      : `in:${cell.in} idle:${cell.idle} pog:${cell.pog} ${cell.in}/${cell.idle}/${cell.pog} ${upd}`;
+              opnameMetricView === "stock"
+                ? `${stk}`
+                : opnameMetricView === "updated_by"
+                  ? upd
+                  : `stock:${stk} ${stk}kg ${upd}`;
             if (!cellStr.toLowerCase().includes(query)) return false;
           } else {
             const strVal = String(val ?? "-").toLowerCase();
@@ -1510,16 +1475,13 @@ export const TempTab: React.FC<TempTabProps> = ({
       const { field, dir } = sortConfig;
       const mult = dir === "asc" ? 1 : -1;
       const isOpnameCell = (v: any): v is MonthlyOpnameCell =>
-        Boolean(v && typeof v === "object" && "idle" in v);
+        Boolean(v && typeof v === "object" && ("stock" in v || "idle" in v));
       const getCellSortNum = (v: any): number | null => {
         if (!isOpnameCell(v)) return null;
-        if (opnameMetricView === "in") return v.in;
-        if (opnameMetricView === "idle") return v.idle;
-        if (opnameMetricView === "pog") return v.pog;
         if (opnameMetricView === "updated_by") {
           return normalizeOpnameUpdatedBy(v.updated_by) === "admin" ? 1 : 2;
         }
-        return v.idle * 10000 + v.pog * 100 + v.in;
+        return computeCellEndingStock(v, 0);
       };
 
       return [...filtered].sort((a, b) => {
@@ -2274,11 +2236,13 @@ export const TempTab: React.FC<TempTabProps> = ({
             checker_id: l.checker_id,
             crop_year: l.crop_year,
           };
+          let runStock = 0;
           FISCAL_MONTH_COLS.forEach(({ key }) => {
             const cell = l[key];
-            row[`${key}_in_kg`] = cell ? cell.in : null;
-            row[`${key}_idle_kg`] = cell ? cell.idle : null;
-            row[`${key}_pog_kg`] = cell ? cell.pog : null;
+            if (cell) {
+              runStock = computeCellEndingStock(cell, runStock);
+            }
+            row[`${key}_stock_kg`] = cell ? runStock : null;
             row[`${key}_updated_by`] = cell ? normalizeOpnameUpdatedBy(cell.updated_by) : null;
           });
           return row;
@@ -2651,9 +2615,9 @@ export const TempTab: React.FC<TempTabProps> = ({
         };
       }
       if (colKey === "opname_logs") {
-        const months: Record<string, { in: string; idle: string; pog: string; updated_by: OpnameUpdatedBy }> = {};
+        const months: Record<string, { stock: string; updated_by: OpnameUpdatedBy }> = {};
         FISCAL_MONTH_COLS.forEach(({ key }) => {
-          months[key] = { in: "", idle: "", pog: "", updated_by: "sales" };
+          months[key] = { stock: "", updated_by: "sales" };
         });
         return {
           _draftId,
@@ -2755,7 +2719,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     (
       draftId: string,
       monthKey: string,
-      metric: "in" | "idle" | "pog" | "updated_by",
+      metric: "stock" | "updated_by",
       val: string,
     ) => {
       setInlineDrafts((prev) => ({
@@ -2768,7 +2732,7 @@ export const TempTab: React.FC<TempTabProps> = ({
             months: {
               ...row.months,
               [monthKey]: {
-                ...(row.months?.[monthKey] || { in: "", idle: "", pog: "", updated_by: "sales" }),
+                ...(row.months?.[monthKey] || { stock: "", updated_by: "sales" }),
                 [metric]: nextVal,
               },
             },
@@ -2875,16 +2839,9 @@ export const TempTab: React.FC<TempTabProps> = ({
             const parsedMonths: Record<string, MonthlyOpnameCell | null> = {};
             FISCAL_MONTH_COLS.forEach(({ key }) => {
               const cell = d.months?.[key];
-              if (
-                cell &&
-                (String(cell.in).trim() !== "" ||
-                  String(cell.idle).trim() !== "" ||
-                  String(cell.pog).trim() !== "")
-              ) {
+              if (cell && String(cell.stock ?? "").trim() !== "") {
                 parsedMonths[key] = {
-                  in: Number(cell.in) || 0,
-                  idle: Number(cell.idle) || 0,
-                  pog: Number(cell.pog) || 0,
+                  stock: Math.max(0, Number(cell.stock) || 0),
                   updated_by: normalizeOpnameUpdatedBy(cell.updated_by),
                 };
               }
@@ -3312,25 +3269,22 @@ export const TempTab: React.FC<TempTabProps> = ({
       const months: Record<
         string,
         {
-          in: string;
-          idle: string;
-          pog: string;
+          stock: string;
           updated_by: OpnameUpdatedBy;
-          weeks?: Partial<Record<WeekKey, WeeklyOpnameCell>>;
         }
       > = {};
+      let runStock = 0;
       FISCAL_MONTH_COLS.forEach(({ key }) => {
         const c = row[key];
-        const cleanWeeks = c?.weeks ? sanitizeWeeksMap(c.weeks) : undefined;
-        months[key] = c
-          ? {
-              in: String(c.in ?? 0),
-              idle: String(c.idle ?? 0),
-              pog: String(c.pog ?? 0),
-              updated_by: normalizeOpnameUpdatedBy(c.updated_by),
-              ...(cleanWeeks ? { weeks: cleanWeeks } : {}),
-            }
-          : { in: "", idle: "", pog: "", updated_by: "sales" };
+        if (c) {
+          runStock = computeCellEndingStock(c, runStock);
+          months[key] = {
+            stock: String(runStock),
+            updated_by: normalizeOpnameUpdatedBy(c.updated_by),
+          };
+        } else {
+          months[key] = { stock: "", updated_by: "sales" };
+        }
       });
       const part = row.partner_id ? partnerById.get(row.partner_id) : undefined;
       const chk = row.checker_id ? empById.get(row.checker_id) : undefined;
@@ -3508,46 +3462,15 @@ export const TempTab: React.FC<TempTabProps> = ({
   );
 
   const handleUpdateEditOpnameMonthCell = useCallback(
-    (docId: string, monthKey: string, metric: "in" | "idle" | "pog" | "updated_by", val: string) => {
+    (docId: string, monthKey: string, metric: "stock" | "updated_by", val: string) => {
       setInlineEdits((prev) => {
         const existingRow = prev.opname_logs?.[docId];
         if (!existingRow) return prev;
         const nextVal = metric === "updated_by" ? normalizeOpnameUpdatedBy(val) : val;
         const curCell = existingRow.months?.[monthKey] || {
-          in: "",
-          idle: "",
-          pog: "",
+          stock: "",
           updated_by: "sales",
         };
-        let extraPatch: Record<string, any> = {};
-        if (metric === "pog") {
-          const targetFiscalIdx = FISCAL_MONTH_COLS.findIndex((m) => m.key === monthKey);
-          let prevMonthStock = 0;
-          for (let i = 0; i < targetFiscalIdx; i++) {
-            const mk = FISCAL_MONTH_COLS[i].key;
-            const mc = existingRow.months?.[mk];
-            if (
-              mc &&
-              (String(mc.in).trim() !== "" ||
-                String(mc.idle).trim() !== "" ||
-                String(mc.pog).trim() !== "" ||
-                Boolean(mc.weeks))
-            ) {
-              prevMonthStock = computeCellEndingStock(
-                {
-                  in: Number(mc.in) || 0,
-                  idle: Number(mc.idle) || 0,
-                  pog: Number(mc.pog) || 0,
-                },
-                prevMonthStock,
-              );
-            }
-          }
-          const pogNum = Math.max(0, Number(val) || 0);
-          extraPatch = {
-            idle: String(Number((prevMonthStock - pogNum).toFixed(4))),
-          };
-        }
         return {
           ...prev,
           opname_logs: {
@@ -3558,7 +3481,6 @@ export const TempTab: React.FC<TempTabProps> = ({
                 ...existingRow.months,
                 [monthKey]: {
                   ...curCell,
-                  ...extraPatch,
                   [metric]: nextVal,
                 },
               },
@@ -3607,9 +3529,7 @@ export const TempTab: React.FC<TempTabProps> = ({
           "checker_id",
           "crop_year",
           ...FISCAL_MONTH_COLS.flatMap((m) => [
-            `${m.key}.in`,
-            `${m.key}.idle`,
-            `${m.key}.pog`,
+            `${m.key}.stock`,
             `${m.key}.updated_by`,
           ]),
         ];
@@ -3748,12 +3668,10 @@ export const TempTab: React.FC<TempTabProps> = ({
         if (field.includes(".")) {
           const [mKey, metric] = field.split(".") as [
             string,
-            "in" | "idle" | "pog" | "updated_by",
+            "stock" | "updated_by",
           ];
           const currentCell = next.months?.[mKey] || {
-            in: "",
-            idle: "",
-            pog: "",
+            stock: "",
             updated_by: "sales",
           };
           next.months = {
@@ -4146,20 +4064,10 @@ export const TempTab: React.FC<TempTabProps> = ({
               const parsedMonths: Record<string, MonthlyOpnameCell | null> = {};
               FISCAL_MONTH_COLS.forEach(({ key }) => {
                 const cell = r.months?.[key];
-                if (
-                  cell &&
-                  (String(cell.in).trim() !== "" ||
-                    String(cell.idle).trim() !== "" ||
-                    String(cell.pog).trim() !== "" ||
-                    Boolean(cell.weeks))
-                ) {
-                  const cleanWeeks = cell.weeks ? sanitizeWeeksMap(cell.weeks) : undefined;
+                if (cell && String(cell.stock ?? "").trim() !== "") {
                   parsedMonths[key] = {
-                    in: Number(cell.in) || 0,
-                    idle: Number(cell.idle) || 0,
-                    pog: Number(cell.pog) || 0,
+                    stock: Math.max(0, Number(cell.stock) || 0),
                     updated_by: normalizeOpnameUpdatedBy(cell.updated_by),
-                    ...(cleanWeeks ? { weeks: cleanWeeks } : {}),
                   };
                 } else {
                   parsedMonths[key] = null;
@@ -5255,40 +5163,18 @@ export const TempTab: React.FC<TempTabProps> = ({
                       : "text-[#434655] hover:bg-[#f4f2ff]"
                   }`}
                 >
-                  Semua (IN · IDLE · POG)
+                  Stock Total · Role
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOpnameMetricView("in")}
+                  onClick={() => setOpnameMetricView("stock")}
                   className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                    opnameMetricView === "in"
-                      ? "bg-blue-600 text-white shadow-2xs"
-                      : "text-blue-700 hover:bg-blue-50"
+                    opnameMetricView === "stock"
+                      ? "bg-[#154be2] text-white shadow-2xs"
+                      : "text-[#154be2] hover:bg-blue-50"
                   }`}
                 >
-                  Hanya IN
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpnameMetricView("idle")}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                    opnameMetricView === "idle"
-                      ? "bg-amber-600 text-white shadow-2xs"
-                      : "text-amber-700 hover:bg-amber-50"
-                  }`}
-                >
-                  Hanya IDLE
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpnameMetricView("pog")}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                    opnameMetricView === "pog"
-                      ? "bg-emerald-600 text-white shadow-2xs"
-                      : "text-emerald-700 hover:bg-emerald-50"
-                  }`}
-                >
-                  Hanya POG
+                  Hanya Stock Total
                 </button>
                 <button
                   type="button"
@@ -5643,9 +5529,7 @@ export const TempTab: React.FC<TempTabProps> = ({
                         </td>
                         {FISCAL_MONTH_COLS.map(({ key }) => {
                           const cell = d.months?.[key] || {
-                            in: "",
-                            idle: "",
-                            pog: "",
+                            stock: "",
                             updated_by: "sales" as OpnameUpdatedBy,
                           };
                           const updRole = normalizeOpnameUpdatedBy(cell.updated_by);
@@ -5654,36 +5538,14 @@ export const TempTab: React.FC<TempTabProps> = ({
                               <div className="flex items-center gap-1">
                                 <input
                                   type="text"
-                                  placeholder="in"
-                                  title={`${key.toUpperCase()} IN (Kg)`}
-                                  value={cell.in}
-                                  onPaste={(e) => handlePasteDraftCells("opname_logs", draftIdx, `${key}.in`, e)}
+                                  placeholder="stk"
+                                  title={`${key.toUpperCase()} Stock Total (Kg)`}
+                                  value={cell.stock ?? ""}
+                                  onPaste={(e) => handlePasteDraftCells("opname_logs", draftIdx, `${key}.stock`, e)}
                                   onChange={(e) =>
-                                    handleUpdateOpnameMonthCell(d._draftId, key, "in", e.target.value)
+                                    handleUpdateOpnameMonthCell(d._draftId, key, "stock", e.target.value)
                                   }
-                                  className="h-7 w-12 bg-white border border-blue-200 focus:border-blue-500 rounded px-1 text-[10px] text-center font-semibold text-blue-700 outline-none"
-                                />
-                                <input
-                                  type="text"
-                                  placeholder="idl"
-                                  title={`${key.toUpperCase()} IDLE (Kg)`}
-                                  value={cell.idle}
-                                  onPaste={(e) => handlePasteDraftCells("opname_logs", draftIdx, `${key}.idle`, e)}
-                                  onChange={(e) =>
-                                    handleUpdateOpnameMonthCell(d._draftId, key, "idle", e.target.value)
-                                  }
-                                  className="h-7 w-12 bg-white border border-amber-200 focus:border-amber-500 rounded px-1 text-[10px] text-center font-semibold text-amber-700 outline-none"
-                                />
-                                <input
-                                  type="text"
-                                  placeholder="pog"
-                                  title={`${key.toUpperCase()} POG (Kg)`}
-                                  value={cell.pog}
-                                  onPaste={(e) => handlePasteDraftCells("opname_logs", draftIdx, `${key}.pog`, e)}
-                                  onChange={(e) =>
-                                    handleUpdateOpnameMonthCell(d._draftId, key, "pog", e.target.value)
-                                  }
-                                  className="h-7 w-12 bg-white border border-emerald-300 focus:border-emerald-600 rounded px-1 text-[10px] text-center font-semibold text-emerald-700 outline-none"
+                                  className="h-7 w-16 bg-white border border-blue-200 focus:border-blue-500 rounded px-1.5 text-[10px] text-right font-bold text-[#181a2c] outline-none"
                                 />
                                 <select
                                   value={updRole}
@@ -6021,83 +5883,53 @@ export const TempTab: React.FC<TempTabProps> = ({
                             </td>
                             {FISCAL_MONTH_COLS.map(({ key }) => {
                               const cell = editRow.months?.[key] || {
-                                in: "",
-                                idle: "",
-                                pog: "",
+                                stock: "",
                                 updated_by: "sales" as OpnameUpdatedBy,
                               };
                               const updRole = normalizeOpnameUpdatedBy(cell.updated_by);
                               return (
                                 <td key={key} className="py-1.5 px-1.5 border-l border-indigo-200/70 whitespace-nowrap align-top">
-                                  <div className="flex flex-col gap-1">
-                                    <div className="flex items-center gap-1">
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        placeholder="in"
-                                        value={cell.in}
-                                        onPaste={(e) =>
-                                          handlePasteEditCells("opname_logs", paginatedLogs, rowIdx, `${key}.in`, e)
-                                        }
-                                        onChange={(e) =>
-                                          handleUpdateEditOpnameMonthCell(rowId, key, "in", e.target.value)
-                                        }
-                                        className="h-7 w-12 bg-white border border-blue-200 focus:border-blue-500 rounded px-1 text-[10px] text-center font-semibold text-blue-700 outline-none"
-                                      />
-                                      <input
-                                        type="number"
-                                        step="0.01"
-                                        placeholder="idl"
-                                        value={cell.idle}
-                                        onPaste={(e) =>
-                                          handlePasteEditCells("opname_logs", paginatedLogs, rowIdx, `${key}.idle`, e)
-                                        }
-                                        onChange={(e) =>
-                                          handleUpdateEditOpnameMonthCell(rowId, key, "idle", e.target.value)
-                                        }
-                                        className="h-7 w-12 bg-white border border-amber-200 focus:border-amber-500 rounded px-1 text-[10px] text-center font-semibold text-amber-700 outline-none"
-                                      />
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        placeholder="pog"
-                                        value={cell.pog}
-                                        onPaste={(e) =>
-                                          handlePasteEditCells("opname_logs", paginatedLogs, rowIdx, `${key}.pog`, e)
-                                        }
-                                        onChange={(e) =>
-                                          handleUpdateEditOpnameMonthCell(rowId, key, "pog", e.target.value)
-                                        }
-                                        className="h-7 w-12 bg-white border border-emerald-300 focus:border-emerald-600 rounded px-1 text-[10px] text-center font-semibold text-emerald-700 outline-none"
-                                      />
-                                      <select
-                                        value={updRole}
-                                        title={`${key.toUpperCase()} Updated By (admin / sales)`}
-                                        onPaste={(e) =>
-                                          handlePasteEditCells(
-                                            "opname_logs",
-                                            paginatedLogs,
-                                            rowIdx,
-                                            `${key}.updated_by`,
-                                            e,
-                                            true,
-                                          )
-                                        }
-                                        onChange={(e) =>
-                                          handleUpdateEditOpnameMonthCell(rowId, key, "updated_by", e.target.value)
-                                        }
-                                        className={`h-7 w-14 border rounded px-1 text-[10px] font-bold uppercase outline-none cursor-pointer ${
-                                          updRole === "admin"
-                                            ? "bg-violet-50 border-violet-300 text-violet-700"
-                                            : "bg-teal-50 border-teal-300 text-teal-700"
-                                        }`}
-                                      >
-                                        <option value="sales">sales</option>
-                                        <option value="admin">admin</option>
-                                      </select>
-                                    </div>
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      placeholder="stk"
+                                      title={`${key.toUpperCase()} Stock Total (Kg)`}
+                                      value={cell.stock ?? ""}
+                                      onPaste={(e) =>
+                                        handlePasteEditCells("opname_logs", paginatedLogs, rowIdx, `${key}.stock`, e)
+                                      }
+                                      onChange={(e) =>
+                                        handleUpdateEditOpnameMonthCell(rowId, key, "stock", e.target.value)
+                                      }
+                                      className="h-7 w-16 bg-white border border-blue-200 focus:border-blue-500 rounded px-1.5 text-[10px] text-right font-bold text-[#181a2c] outline-none"
+                                    />
+                                    <select
+                                      value={updRole}
+                                      title={`${key.toUpperCase()} Updated By (admin / sales)`}
+                                      onPaste={(e) =>
+                                        handlePasteEditCells(
+                                          "opname_logs",
+                                          paginatedLogs,
+                                          rowIdx,
+                                          `${key}.updated_by`,
+                                          e,
+                                          true,
+                                        )
+                                      }
+                                      onChange={(e) =>
+                                        handleUpdateEditOpnameMonthCell(rowId, key, "updated_by", e.target.value)
+                                      }
+                                      className={`h-7 w-14 border rounded px-1 text-[10px] font-bold uppercase outline-none cursor-pointer ${
+                                        updRole === "admin"
+                                          ? "bg-violet-50 border-violet-300 text-violet-700"
+                                          : "bg-teal-50 border-teal-300 text-teal-700"
+                                      }`}
+                                    >
+                                      <option value="sales">sales</option>
+                                      <option value="admin">admin</option>
+                                    </select>
                                   </div>
                                 </td>
                               );
@@ -6159,9 +5991,7 @@ export const TempTab: React.FC<TempTabProps> = ({
                           {(() => {
                             let runStock = 0;
                             const monthEndingMap: Record<string, number> = {};
-                            const monthOpeningMap: Record<string, number> = {};
                             FISCAL_MONTH_COLS.forEach(({ key: mKey }) => {
-                              monthOpeningMap[mKey] = runStock;
                               const mc = l[mKey];
                               if (mc) {
                                 runStock = computeCellEndingStock(mc, runStock);
@@ -6183,35 +6013,13 @@ export const TempTab: React.FC<TempTabProps> = ({
                                 );
                               }
                               const updRole = normalizeOpnameUpdatedBy(cell.updated_by);
-                              if (opnameMetricView === "in") {
+                              if (opnameMetricView === "stock") {
                                 return (
                                   <td
                                     key={key}
-                                    className="py-2.5 px-3 text-right tabular-nums font-bold text-blue-700 border-l border-[#f4f2ff]"
+                                    className="py-2.5 px-3 text-right tabular-nums font-bold text-[#181a2c] border-l border-[#f4f2ff] whitespace-nowrap"
                                   >
-                                    {cell.in}
-                                  </td>
-                                );
-                              }
-                              if (opnameMetricView === "idle") {
-                                return (
-                                  <td
-                                    key={key}
-                                    className={`py-2.5 px-3 text-right tabular-nums font-bold border-l border-[#f4f2ff] ${
-                                      cell.idle < 0 ? "text-rose-600" : "text-amber-700"
-                                    }`}
-                                  >
-                                    {cell.idle}
-                                  </td>
-                                );
-                              }
-                              if (opnameMetricView === "pog") {
-                                return (
-                                  <td
-                                    key={key}
-                                    className="py-2.5 px-3 text-right tabular-nums font-bold text-emerald-700 border-l border-[#f4f2ff]"
-                                  >
-                                    {cell.pog}
+                                    {monthStock}
                                   </td>
                                 );
                               }
@@ -6238,28 +6046,12 @@ export const TempTab: React.FC<TempTabProps> = ({
                                   key={key}
                                   className="py-2 px-2.5 border-l border-[#f4f2ff] whitespace-nowrap"
                                 >
-                                  <div className="flex items-center justify-between gap-1.5 text-[10px] leading-tight bg-[#f9f8ff] px-2 py-1 rounded border border-[#e8e6fc]">
-                                    <span className="text-blue-700 font-semibold" title="Stock In (kg)">
-                                      in:{cell.in}
+                                  <div className="flex items-center justify-between gap-2 text-[10.5px] leading-tight bg-[#f9f8ff] px-2.5 py-1 rounded border border-[#e8e6fc]">
+                                    <span className="text-[#181a2c] font-extrabold tabular-nums" title="Stock Total (kg)">
+                                      {monthStock} Kg
                                     </span>
-                                    <span className="text-[#c0c2d4]">|</span>
                                     <span
-                                      className={`font-bold ${cell.idle < 0 ? "text-rose-600" : "text-amber-700"}`}
-                                      title="Idle / Sisa Carryover (kg)"
-                                    >
-                                      idle:{cell.idle}
-                                    </span>
-                                    <span className="text-[#c0c2d4]">|</span>
-                                    <span className="text-emerald-700 font-bold" title="POG / Terserap (kg)">
-                                      pog:{cell.pog}
-                                    </span>
-                                    <span className="text-[#c0c2d4]">|</span>
-                                    <span className="text-[#181a2c] font-extrabold" title="Real Stock = In + Idle (kg)">
-                                      stk:{monthStock}
-                                    </span>
-                                    <span className="text-[#c0c2d4]">|</span>
-                                    <span
-                                      className={`px-1 py-0.2 rounded font-bold uppercase ${
+                                      className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase ${
                                         updRole === "admin"
                                           ? "bg-violet-100 text-violet-700"
                                           : "bg-teal-100 text-teal-700"
@@ -6271,7 +6063,7 @@ export const TempTab: React.FC<TempTabProps> = ({
                                   </div>
                                 </td>
                               );
-                          });
+                            });
                           })()}
                           <td className="py-2.5 px-3 text-right whitespace-nowrap font-sans">
                             <div className="inline-flex items-center gap-1.5">
@@ -8407,7 +8199,7 @@ export const TempTab: React.FC<TempTabProps> = ({
                           Belum ada data laporan mingguan (Partner + Hybrid, tanpa Lot).
                         </p>
                         <p className="text-[11px] text-[#747687] mt-1">
-                          Input laporan mingguan W1–W4 melalui menu <strong>Input Activity → Input Mingguan (W1–W4 · Tanpa Lot)</strong> akan tersimpan ke koleksi <strong className="font-mono">weekly_partner_reports</strong>.
+                          Input laporan mingguan W1–W4 melalui menu <strong>Input Activity → Weekly Activity</strong> akan tersimpan ke koleksi <strong className="font-mono">weekly_partner_reports</strong>.
                         </p>
                       </td>
                     </tr>

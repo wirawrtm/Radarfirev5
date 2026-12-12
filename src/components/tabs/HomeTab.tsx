@@ -14,7 +14,6 @@ import {
   matchNames,
   safeParseFloat,
 } from "../../utils/formatters";
-import { DetailItemSection } from "../common/DetailItemSection";
 import { getResolvedPic } from "../../utils/hierarchy";
 import { ConfirmModal } from "../modals/ConfirmModal";
 import { EditModal } from "../modals/EditModal";
@@ -348,6 +347,14 @@ export default function HomeTab({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const sortedMyKiosks = useMemo(
+    () =>
+      [...(myKiosks || [])].sort((a, b) =>
+        String(a?.name || "").localeCompare(String(b?.name || "")),
+      ),
+    [myKiosks],
+  );
+
   const filteredKiosks = useMemo(
     () =>
       myKiosks.filter((k) =>
@@ -547,6 +554,7 @@ export default function HomeTab({
 
   // Default weekly crop selection to the partner's division (constrained to employee's allowedCrops)
   useEffect(() => {
+    if (inputFocusDimension !== "partner") return;
     const rawDiv = String(selectedKioskObj?.division_group || "").trim();
     const preferred =
       rawDiv && rawDiv.toLowerCase() !== "all"
@@ -555,7 +563,7 @@ export default function HomeTab({
     setSelectedWeeklyCrop(
       allowedCrops.includes(preferred) ? preferred : allowedCrops[0],
     );
-  }, [selectedPartnerId, selectedKioskObj?.division_group, allowedCrops]);
+  }, [inputFocusDimension, selectedPartnerId, selectedKioskObj?.division_group, allowedCrops]);
 
   // Build top-level Hybrid options scoped by employee's allowedCrops (for "hybrid" focus mode)
   const selectableTopHybrids = useMemo(() => {
@@ -638,24 +646,36 @@ export default function HomeTab({
     );
   }, [hybridsCatalog, workingData, weeklyPartnerReports, hybridCatalogLookup, allowedCrops]);
 
-  const effectiveTopHybrid = useMemo(() => {
-    if (selectableTopHybrids.length === 0) return null;
-    return (
-      selectableTopHybrids.find((h) => h.hybridKey === selectedTopHybridKey) ||
-      selectableTopHybrids[0]
-    );
-  }, [selectableTopHybrids, selectedTopHybridKey]);
+  const hybridsForSelectedCrop = useMemo(
+    () => selectableTopHybrids.filter((h) => h.cropType === effectiveWeeklyCrop),
+    [selectableTopHybrids, effectiveWeeklyCrop],
+  );
 
-  const filteredTopHybrids = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    if (!q) return selectableTopHybrids;
-    return selectableTopHybrids.filter(
-      (h) =>
-        h.hybridName.toLowerCase().includes(q) ||
-        h.cropType.toLowerCase().includes(q) ||
-        h.sku.toLowerCase().includes(q),
+  const hybridCountByCrop = useMemo(() => {
+    const counts: Record<DivisionStrict, number> = {
+      "Field Corn": 0,
+      "Fresh Corn": 0,
+      Vegetables: 0,
+    };
+    selectableTopHybrids.forEach((h) => {
+      counts[h.cropType] = (counts[h.cropType] || 0) + 1;
+    });
+    return counts;
+  }, [selectableTopHybrids]);
+
+  const effectiveTopHybrid = useMemo(() => {
+    if (hybridsForSelectedCrop.length === 0) return null;
+    return (
+      hybridsForSelectedCrop.find((h) => h.hybridKey === selectedTopHybridKey) ||
+      hybridsForSelectedCrop[0]
     );
-  }, [selectableTopHybrids, searchTerm]);
+  }, [hybridsForSelectedCrop, selectedTopHybridKey]);
+
+  const filteredTopCrops = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return allowedCrops;
+    return allowedCrops.filter((c) => c.toLowerCase().includes(q));
+  }, [allowedCrops, searchTerm]);
 
   // Reset inline weekly drafts whenever focus mode, partner, hybrid, or month changes
   useEffect(() => {
@@ -912,35 +932,326 @@ export default function HomeTab({
     activeInputMonthKey,
   ]);
 
-  const displayedExistingStockItems = useMemo(() => {
-    if (inputFocusDimension === "partner") return currentKioskItems;
-    if (!effectiveTopHybrid) return [];
-    const targetHKey = effectiveTopHybrid.hybridKey;
-    const allowedKioskIds = new Set(
-      (myKiosks || [])
-        .map((k) => toValidDocId(k?.doc_id || k?.id || ""))
-        .filter(Boolean),
-    );
-    const allowedKioskNames = new Set(
-      (myKiosks || []).map((k) => cleanForMatch(k?.name || "")).filter(Boolean),
-    );
-    return (workingData || []).filter((row) => {
-      if (cleanForMatch(row?.hybrid) !== targetHKey) return false;
-      if (allowedKioskIds.size === 0 && allowedKioskNames.size === 0) return true;
-      const rowPid = row?.partner_id ? toValidDocId(row.partner_id) : "";
-      const rowKName = cleanForMatch(row?.kiosk || "");
-      return (
-        (rowPid && allowedKioskIds.has(rowPid)) ||
-        (rowKName && allowedKioskNames.has(rowKName))
-      );
+  const hybridModeClosingMeta = useMemo(() => {
+    if (inputFocusDimension !== "hybrid" || hybridsForSelectedCrop.length === 0) {
+      return {
+        summaries: [] as HybridSummaryRow[],
+        readyPartnerRowsByHybrid: {} as Record<string, WeeklyMatrixRow[]>,
+      };
+    }
+
+    const lotsByHybridAndPartnerId = new Map<string, Map<string, any[]>>();
+    const lotsByHybridAndCleanKiosk = new Map<string, Map<string, any[]>>();
+    (workingData || []).forEach((row) => {
+      const hKey = cleanForMatch(row?.hybrid);
+      if (!hKey) return;
+      if (row?.partner_id) {
+        const pid = toValidDocId(row.partner_id);
+        let pMap = lotsByHybridAndPartnerId.get(hKey);
+        if (!pMap) {
+          pMap = new Map();
+          lotsByHybridAndPartnerId.set(hKey, pMap);
+        }
+        const arr = pMap.get(pid) || [];
+        arr.push(row);
+        pMap.set(pid, arr);
+      } else if (row?.kiosk) {
+        const kKey = cleanForMatch(row.kiosk);
+        let kMap = lotsByHybridAndCleanKiosk.get(hKey);
+        if (!kMap) {
+          kMap = new Map();
+          lotsByHybridAndCleanKiosk.set(hKey, kMap);
+        }
+        const arr = kMap.get(kKey) || [];
+        arr.push(row);
+        kMap.set(kKey, arr);
+      }
     });
+
+    const weeklyDocsByHybridAndPartner = new Map<
+      string,
+      Map<string, WeeklyPartnerReportFsDoc>
+    >();
+    (weeklyPartnerReports || []).forEach((docItem) => {
+      const docHId = toValidDocId(docItem.hybrid_id);
+      const cat = hybridCatalogLookup.byId.get(docHId);
+      const docHKey = cleanForMatch(cat?.hybrid_name || docItem.hybrid_id);
+      const pid = toValidDocId(docItem.partner_id);
+      if (!pid) return;
+      const keys = new Set<string>();
+      if (docHKey) keys.add(docHKey);
+      if (docHId) keys.add(docHId);
+      keys.forEach((k) => {
+        let pMap = weeklyDocsByHybridAndPartner.get(k);
+        if (!pMap) {
+          pMap = new Map();
+          weeklyDocsByHybridAndPartner.set(k, pMap);
+        }
+        pMap.set(pid, docItem);
+      });
+    });
+
+    const uniquePartners: Array<{
+      partnerId: string;
+      cleanPid: string;
+      partnerName: string;
+      cleanPName: string;
+      partnerCategory: string;
+      picEmployeeId: string | null;
+      rowKey: string;
+    }> = [];
+    const seenPartners = new Set<string>();
+    sortedMyKiosks.forEach((k) => {
+      const pName = String(k?.name || "").trim();
+      if (!pName) return;
+      const pid = k?.doc_id || k?.id || "";
+      const cleanPid = pid ? toValidDocId(pid) : "";
+      const cleanPName = cleanForMatch(pName);
+      const rowKey = cleanPid || cleanPName;
+      if (!rowKey || seenPartners.has(rowKey)) return;
+      seenPartners.add(rowKey);
+      uniquePartners.push({
+        partnerId: pid,
+        cleanPid,
+        partnerName: pName,
+        cleanPName,
+        partnerCategory:
+          String(k?.category || "Uncategorized").trim() || "Uncategorized",
+        picEmployeeId: k?.pic_employee_id || null,
+        rowKey,
+      });
+    });
+
+    const summaries: HybridSummaryRow[] = [];
+    const readyPartnerRowsByHybrid: Record<string, WeeklyMatrixRow[]> = {};
+
+    hybridsForSelectedCrop.forEach((hyb) => {
+      const targetHKey = hyb.hybridKey;
+      const targetHId = toValidDocId(hyb.hybridId);
+      const resolvedHybridId =
+        hyb.hybridId ||
+        hybridCatalogLookup.byCleanName.get(targetHKey)?.doc_id ||
+        "";
+
+      const pLotMap = lotsByHybridAndPartnerId.get(targetHKey);
+      const kLotMap = lotsByHybridAndCleanKiosk.get(targetHKey);
+      const wByKey = weeklyDocsByHybridAndPartner.get(targetHKey);
+      const wById = targetHId ? weeklyDocsByHybridAndPartner.get(targetHId) : undefined;
+
+      const partnerRows: WeeklyMatrixRow[] = [];
+      uniquePartners.forEach((p) => {
+        const partnerLotRows = [
+          ...(p.cleanPid && pLotMap ? pLotMap.get(p.cleanPid) || [] : []),
+          ...(p.cleanPName && kLotMap ? kLotMap.get(p.cleanPName) || [] : []),
+        ];
+        const weeklyDoc = p.cleanPid
+          ? wById?.get(p.cleanPid) || wByKey?.get(p.cleanPid)
+          : undefined;
+        const weeklyMonth = weeklyDoc?.[activeInputMonthKey] || undefined;
+        const computedOpening = computePartnerHybridOpeningStock({
+          monthKey: activeInputMonthKey,
+          partnerLotRows,
+          weeklyDoc,
+        });
+        const openingKg =
+          computedOpening > 0
+            ? computedOpening
+            : safeParseFloat(weeklyMonth?.opening_stock);
+        const reconciliation = computePartnerHybridReconciliation({
+          weeklyMonth,
+          lotRowsForPartnerHybrid: partnerLotRows,
+          monthKey: activeInputMonthKey,
+        });
+        partnerRows.push({
+          rowKey: p.rowKey,
+          label: p.partnerName,
+          partnerId: p.partnerId,
+          partnerName: p.partnerName,
+          partnerCategory: p.partnerCategory,
+          hybridId: resolvedHybridId,
+          hybridName: hyb.hybridName,
+          cropType: hyb.cropType,
+          openingKg,
+          picEmployeeId: p.picEmployeeId,
+          weeklyMonth,
+          reconciliation,
+          lotRows: partnerLotRows,
+        });
+      });
+
+      const allLotRows = partnerRows
+        .flatMap((r) => r.lotRows || [])
+        .sort((a, b) => {
+          const kCmp = String(a?.kiosk || "").localeCompare(String(b?.kiosk || ""));
+          if (kCmp !== 0) return kCmp;
+          return String(a?.lot || "").localeCompare(String(b?.lot || ""));
+        });
+
+      const dirtyLotRows = allLotRows.filter(
+        (row) =>
+          row?.isNew ||
+          row?.isEdited ||
+          String(row?.condition || "").trim().toLowerCase() === "habis",
+      );
+
+      const openingKg = Number(
+        partnerRows.reduce((acc, r) => acc + (r.openingKg || 0), 0).toFixed(4),
+      );
+      const weeklyInKg = Number(
+        partnerRows
+          .reduce((acc, r) => acc + r.reconciliation.weeklyInKg, 0)
+          .toFixed(4),
+      );
+      const weeklyPogKg = Number(
+        partnerRows
+          .reduce((acc, r) => acc + r.reconciliation.weeklyPogKg, 0)
+          .toFixed(4),
+      );
+      const weeklyEndingKg = Number(
+        partnerRows
+          .reduce((acc, r) => acc + r.reconciliation.weeklyEndingKg, 0)
+          .toFixed(4),
+      );
+      const lotInKg = Number(
+        partnerRows
+          .reduce((acc, r) => acc + r.reconciliation.lotInKg, 0)
+          .toFixed(4),
+      );
+      const lotPogKg = Number(
+        partnerRows
+          .reduce((acc, r) => acc + r.reconciliation.lotPogKg, 0)
+          .toFixed(4),
+      );
+      const lotEndingKg = Number(
+        partnerRows
+          .reduce((acc, r) => acc + r.reconciliation.lotEndingKg, 0)
+          .toFixed(4),
+      );
+
+      const selisihInKg = Number((weeklyInKg - lotInKg).toFixed(4));
+      const selisihPogKg = Number((weeklyPogKg - lotPogKg).toFixed(4));
+      const selisihLotKg = Number((weeklyEndingKg - lotEndingKg).toFixed(4));
+
+      const reportedRows = partnerRows.filter(
+        (r) => r.reconciliation.hasWeeklyReport,
+      );
+      const hasWeeklyReport = reportedRows.length > 0;
+      const anyPartnerMismatch = partnerRows.some(
+        (r) => r.reconciliation.status === "mismatch",
+      );
+      const allReportedReconciled =
+        hasWeeklyReport &&
+        reportedRows.every((r) => r.reconciliation.status === "reconciled");
+      const isMatched = Math.abs(selisihLotKg) <= 0.001 && !anyPartnerMismatch;
+
+      let status: PartnerHybridReconciliationResult["status"] = "unreported";
+      if (hasWeeklyReport) {
+        if (!isMatched || anyPartnerMismatch) {
+          status = "mismatch";
+        } else if (allReportedReconciled) {
+          status = "reconciled";
+        } else {
+          status = "open";
+        }
+      }
+
+      readyPartnerRowsByHybrid[targetHKey] = partnerRows.filter(
+        (r) =>
+          r.reconciliation.hasWeeklyReport &&
+          r.reconciliation.isMatched &&
+          r.reconciliation.status !== "reconciled" &&
+          Boolean(r.partnerId),
+      );
+
+      summaries.push({
+        hybridKey: targetHKey,
+        hybridId: resolvedHybridId,
+        hybridName: hyb.hybridName,
+        cropType: hyb.cropType,
+        openingKg,
+        lotRows: allLotRows,
+        dirtyLotRows,
+        reconciliation: {
+          weeklyInKg,
+          weeklyPogKg,
+          weeklyEndingKg,
+          hasWeeklyReport,
+          lotInKg,
+          lotPogKg,
+          lotEndingKg,
+          lotCount: allLotRows.length,
+          selisihInKg,
+          selisihPogKg,
+          selisihLotKg,
+          isMatched,
+          status,
+        },
+      });
+    });
+
+    summaries.sort((a, b) => {
+      const rank = (s: HybridSummaryRow) => {
+        if (s.reconciliation.status === "mismatch") return 0;
+        if (s.reconciliation.status === "open") return 1;
+        if (
+          s.reconciliation.status === "unreported" &&
+          (s.lotRows.length > 0 || s.openingKg > 0)
+        ) {
+          return 2;
+        }
+        if (s.reconciliation.status === "reconciled") return 3;
+        return 4;
+      };
+      const rDiff = rank(a) - rank(b);
+      if (rDiff !== 0) return rDiff;
+      return a.hybridName.localeCompare(b.hybridName);
+    });
+
+    return {
+      summaries,
+      readyPartnerRowsByHybrid,
+    };
   }, [
     inputFocusDimension,
-    currentKioskItems,
-    effectiveTopHybrid,
-    myKiosks,
+    hybridsForSelectedCrop,
     workingData,
+    weeklyPartnerReports,
+    hybridCatalogLookup,
+    sortedMyKiosks,
+    activeInputMonthKey,
   ]);
+
+  const displayedClosingSummaries =
+    inputFocusDimension === "partner"
+      ? partnerHybridSummaries
+      : hybridModeClosingMeta.summaries;
+
+  // Ensure selectedKiosk always points to a valid assigned channel when in Hybrids mode
+  useEffect(() => {
+    if (inputFocusDimension !== "hybrid" || sortedMyKiosks.length === 0) return;
+    const isValid = sortedMyKiosks.some(
+      (k) =>
+        cleanForMatch(k.name) === cleanForMatch(selectedKiosk) ||
+        String(k.name || "").trim().toLowerCase() ===
+          String(selectedKiosk || "").trim().toLowerCase(),
+    );
+    if (!isValid && sortedMyKiosks[0]?.name) {
+      setSelectedKiosk(sortedMyKiosks[0].name);
+    }
+  }, [inputFocusDimension, sortedMyKiosks, selectedKiosk, setSelectedKiosk]);
+
+  // Close inline add-LOT panel cleanly when switching view context
+  useEffect(() => {
+    setOpenAddLotCardKey(null);
+    setClosingFeedback(null);
+  }, [inputFocusDimension, effectiveWeeklyCrop]);
+
+  useEffect(() => {
+    if (inputFocusDimension === "partner") {
+      setOpenAddLotCardKey(null);
+      setClosingFeedback(null);
+    }
+  }, [inputFocusDimension, selectedPartnerId]);
 
   const hybridModeChannelCategoryMeta = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -986,6 +1297,38 @@ export default function HomeTab({
       return allowedCrops.includes(toStrictDivision(catMatch.crop_type));
     });
   }, [materialsList, hybridsCatalog, hybridCatalogLookup, allowedCrops]);
+
+  // Keep manualHybrid & manualCrop synced to the currently open hybrid card (even after handleAddLocal resets them)
+  useEffect(() => {
+    if (!openAddLotCardKey) return;
+    const activeSummary = displayedClosingSummaries.find(
+      (s) => s.hybridKey === openAddLotCardKey,
+    );
+    if (!activeSummary) return;
+    const matchedMaterial = filteredMaterialsList.find(
+      (m) => cleanForMatch(m) === activeSummary.hybridKey,
+    );
+    const expectedHybrid = matchedMaterial || "CUSTOM";
+    const expectedCustom = matchedMaterial ? "" : activeSummary.hybridName;
+    if (!manualHybrid) {
+      setManualHybrid(expectedHybrid);
+      setManualHybridCustom(expectedCustom);
+    }
+    const cardCrop = toStrictDivision(activeSummary.cropType);
+    if (allowedCrops.includes(cardCrop) && manualCrop !== cardCrop) {
+      setManualCrop(cardCrop);
+    }
+  }, [
+    openAddLotCardKey,
+    displayedClosingSummaries,
+    filteredMaterialsList,
+    allowedCrops,
+    manualHybrid,
+    manualCrop,
+    setManualHybrid,
+    setManualHybridCustom,
+    setManualCrop,
+  ]);
 
   const getDirtyWeeksForItem = (item: WeeklyMatrixRow): WeekKey[] => {
     const rowDrafts = weeklyDrafts[item.rowKey];
@@ -1372,16 +1715,16 @@ export default function HomeTab({
 
   const mismatchCount = useMemo(
     () =>
-      partnerHybridSummaries.filter((s) => s.reconciliation.status === "mismatch").length,
-    [partnerHybridSummaries],
+      displayedClosingSummaries.filter((s) => s.reconciliation.status === "mismatch").length,
+    [displayedClosingSummaries],
   );
 
   const readyToReconcileCount = useMemo(
     () =>
-      partnerHybridSummaries.filter(
+      displayedClosingSummaries.filter(
         (s) => s.reconciliation.status === "open" && s.reconciliation.isMatched,
       ).length,
-    [partnerHybridSummaries],
+    [displayedClosingSummaries],
   );
 
   const handleUpdateWeeklyDraft = (
@@ -1662,11 +2005,15 @@ export default function HomeTab({
     const targetCrop = allowedCrops.includes(targetCropRaw)
       ? targetCropRaw
       : allowedCrops[0];
-    setInputFocusDimension("partner");
-    setSelectedWeeklyCrop(targetCrop);
+    if (inputFocusDimension === "partner") {
+      setSelectedWeeklyCrop(targetCrop);
+      setHighlightedHybridKey(cleanTarget);
+    } else {
+      setSelectedTopHybridKey(cleanTarget);
+      setHighlightedHybridKey(null);
+    }
     setColumnFilters({});
     setSortConfig(null);
-    setHighlightedHybridKey(cleanTarget);
     onSelectWeekKey?.(weekKey);
     setHomeInputMode("weekly");
     setWeeklyFeedback(null);
@@ -1674,7 +2021,7 @@ export default function HomeTab({
   };
 
   const handleReconcileHybrid = async (summary: HybridSummaryRow) => {
-    if (!onReconcileMonthEndPartnerHybrid || !selectedPartnerId) return;
+    if (!onReconcileMonthEndPartnerHybrid) return;
     const resolvedHybridId =
       summary.hybridId ||
       hybridCatalogLookup.byCleanName.get(summary.hybridKey)?.doc_id ||
@@ -1687,6 +2034,51 @@ export default function HomeTab({
       return;
     }
 
+    if (inputFocusDimension === "hybrid") {
+      const targets =
+        hybridModeClosingMeta.readyPartnerRowsByHybrid[summary.hybridKey] || [];
+      if (targets.length === 0) return;
+      setReconcilingKey(summary.hybridKey);
+      setClosingFeedback(null);
+      try {
+        for (const pr of targets) {
+          const prDirty = (pr.lotRows || []).filter(
+            (row) =>
+              row?.isNew ||
+              row?.isEdited ||
+              String(row?.condition || "").trim().toLowerCase() === "habis",
+          );
+          await onReconcileMonthEndPartnerHybrid({
+            partnerId: pr.partnerId,
+            kioskName: pr.partnerName,
+            checkerName: checkerName || "Sales",
+            hybridId: resolvedHybridId,
+            hybridName: summary.hybridName,
+            monthKey: activeInputMonthKey,
+            cropYear,
+            partnerHybridLotRows: pr.lotRows || [],
+            dirtyItemsForPartnerHybrid: prDirty,
+          });
+        }
+        setClosingFeedback({
+          type: "success",
+          text: `Closing ${summary.hybridName} (${activeInputMonthKey.toUpperCase()}) berhasil direkonsiliasi untuk ${targets.length} channel partner!`,
+        });
+      } catch (err: any) {
+        setClosingFeedback({
+          type: "error",
+          text:
+            err?.diagnosticMessage ||
+            err?.message ||
+            "Gagal melakukan rekonsiliasi akhir bulan.",
+        });
+      } finally {
+        setReconcilingKey(null);
+      }
+      return;
+    }
+
+    if (!selectedPartnerId) return;
     setReconcilingKey(summary.hybridKey);
     setClosingFeedback(null);
     try {
@@ -1769,6 +2161,35 @@ export default function HomeTab({
                 {formatWeekRangeShort(activeWeekRange)}
                 {activeWeekDays > 0 ? ` · ${activeWeekDays}hr` : ""}
               </span>
+            </div>
+          )}
+
+          {inputFocusDimension === "hybrid" && (
+            <div className="space-y-1">
+              <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
+                Channel Partner *
+              </label>
+              <div className="relative">
+                <select
+                  value={selectedKioskObj?.name || selectedKiosk || ""}
+                  onChange={(e) => setSelectedKiosk(e.target.value)}
+                  className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-4 pr-9 font-bold text-xs text-[#181a2c] outline-none focus:border-primary transition-all appearance-none cursor-pointer"
+                >
+                  {sortedMyKiosks.length === 0 ? (
+                    <option value="">Belum ada Channel Partner</option>
+                  ) : (
+                    sortedMyKiosks.map((k, idx) => (
+                      <option key={k.doc_id || k.id || idx} value={k.name}>
+                        {k.name}
+                        {k.category ? ` (${k.category})` : ""}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <span className="material-symbols-outlined text-[18px] text-[#8E94B7] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
+                  expand_more
+                </span>
+              </div>
             </div>
           )}
 
@@ -1916,74 +2337,9 @@ export default function HomeTab({
                     [!] LOT tidak ditemukan di database!
                   </p>
                   <p className="text-[10px] text-red-600 mt-0.5 font-medium leading-relaxed">
-                    LOT ini belum terdaftar. Agar data stock tetap valid, Anda
-                    wajib melengkapi data Hybrid & Komoditas secara manual di
-                    bawah ini.
+                    LOT ini belum terdaftar. Hybrid &amp; komoditas otomatis
+                    mengikuti kartu ini; lengkapi Tgl DR / Expired Date bila ada.
                   </p>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
-                  Hybrid / Varietas <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <select
-                    value={manualHybrid}
-                    onChange={(e) => setManualHybrid(e.target.value)}
-                    className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-4 font-bold text-xs text-[#111] outline-none focus:border-primary transition-all appearance-none pr-10"
-                    required
-                  >
-                    <option value="">-- Pilih Hybrid / Varietas --</option>
-                    {filteredMaterialsList.map((mat) => (
-                      <option key={mat} value={mat}>
-                        {mat}
-                      </option>
-                    ))}
-                    <option value="CUSTOM">
-                      -- Ketik Manual (Varietas Baru) --
-                    </option>
-                  </select>
-                  <span className="material-symbols-outlined absolute right-4 top-1/2 -translate-y-1/2 text-[#8E94B7] pointer-events-none text-lg">
-                    expand_more
-                  </span>
-                </div>
-                {manualHybrid === "CUSTOM" && (
-                  <input
-                    type="text"
-                    value={manualHybridCustom}
-                    onChange={(e) => setManualHybridCustom(e.target.value)}
-                    placeholder="Ketik Nama Hybrid Baru..."
-                    className="w-full h-11 mt-2 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-4 font-bold text-xs text-[#111] outline-none focus:border-primary transition-all"
-                    required
-                  />
-                )}
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
-                  Komoditas <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <select
-                    value={
-                      allowedCrops.includes(manualCrop as DivisionStrict)
-                        ? manualCrop
-                        : allowedCrops[0]
-                    }
-                    onChange={(e) => setManualCrop(e.target.value)}
-                    className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] rounded-xl px-4 font-bold text-xs text-[#111] outline-none focus:border-primary transition-all appearance-none pr-10"
-                    required
-                  >
-                    {allowedCrops.map((crop) => (
-                      <option key={crop} value={crop}>
-                        {crop}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="material-symbols-outlined absolute right-4 top-1/2 -translate-y-1/2 text-[#8E94B7] pointer-events-none text-lg">
-                    expand_more
-                  </span>
                 </div>
               </div>
 
@@ -2022,20 +2378,16 @@ export default function HomeTab({
               !qty ||
               isNaN(Number(qty)) ||
               Number(qty) < 0 ||
-              (isLotNotFound &&
-                (!manualHybrid ||
-                  (manualHybrid === "CUSTOM" && !manualHybridCustom.trim()) ||
-                  !manualCrop))
+              !selectedKiosk ||
+              (inputFocusDimension === "hybrid" && sortedMyKiosks.length === 0)
             }
             className={`w-full h-14 rounded-full font-semibold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.98] ${
               !lotNo ||
               !qty ||
               isNaN(Number(qty)) ||
               Number(qty) < 0 ||
-              (isLotNotFound &&
-                (!manualHybrid ||
-                  (manualHybrid === "CUSTOM" && !manualHybridCustom.trim()) ||
-                  !manualCrop))
+              !selectedKiosk ||
+              (inputFocusDimension === "hybrid" && sortedMyKiosks.length === 0)
                 ? "bg-[#e0e0fa] text-[#8E94B7] shadow-none cursor-not-allowed"
                 : "bg-gradient-to-r from-emerald-500 to-[#00D2FF] text-white shadow-[0_8px_20px_rgba(16,185,129,0.2)] hover:opacity-95 cursor-pointer"
             }`}
@@ -2107,7 +2459,6 @@ export default function HomeTab({
                 type="button"
                 onClick={() => {
                   setInputFocusDimension("hybrid");
-                  setHomeInputMode("weekly");
                   setIsDropdownOpen(false);
                   setSearchTerm("");
                 }}
@@ -2130,9 +2481,7 @@ export default function HomeTab({
               <span className="font-semibold text-sm truncate">
                 {inputFocusDimension === "partner"
                   ? selectedKiosk
-                  : effectiveTopHybrid
-                    ? `${effectiveTopHybrid.hybridName} · ${effectiveTopHybrid.cropType}`
-                    : "Belum ada Hybrid"}
+                  : `${effectiveWeeklyCrop} · ${hybridsForSelectedCrop.length} Hybrid`}
               </span>
               <span className="material-symbols-outlined text-white/80">
                 unfold_more
@@ -2145,7 +2494,7 @@ export default function HomeTab({
                   placeholder={
                     inputFocusDimension === "partner"
                       ? "Search channel..."
-                      : "Search hybrid..."
+                      : "Search crop..."
                   }
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
@@ -2170,28 +2519,28 @@ export default function HomeTab({
                         {k.name}
                       </button>
                     ))
-                  ) : filteredTopHybrids.length === 0 ? (
+                  ) : filteredTopCrops.length === 0 ? (
                     <div className="py-4 text-center text-xs text-[#8E94B7]">
-                      Hybrid tidak ditemukan.
+                      Crop tidak ditemukan.
                     </div>
                   ) : (
-                    filteredTopHybrids.map((h) => (
+                    filteredTopCrops.map((crop) => (
                       <button
-                        key={h.hybridKey}
+                        key={crop}
                         onClick={() => {
-                          setSelectedTopHybridKey(h.hybridKey);
+                          setSelectedWeeklyCrop(crop);
                           setIsDropdownOpen(false);
                           setSearchTerm("");
                         }}
                         className={`w-full text-left px-5 py-2.5 rounded-full font-semibold text-[11px] uppercase transition-all flex items-center justify-between gap-2 cursor-pointer ${
-                          effectiveTopHybrid?.hybridKey === h.hybridKey
+                          effectiveWeeklyCrop === crop
                             ? "bg-[#edecff] text-primary"
                             : "text-[#635b6e] hover:bg-[#fbf8ff]"
                         }`}
                       >
-                        <span className="truncate">{h.hybridName}</span>
+                        <span className="truncate">{crop}</span>
                         <span className="text-[10px] font-bold text-[#8E94B7] shrink-0 normal-case">
-                          {h.cropType}
+                          {hybridCountByCrop[crop] || 0} Hybrid
                         </span>
                       </button>
                     ))
@@ -2213,14 +2562,11 @@ export default function HomeTab({
               }`}
             >
               <span className="material-symbols-outlined text-[17px]">date_range</span>
-              <span className="truncate">Input Mingguan (W1–W4 · Tanpa Lot)</span>
+              <span className="truncate">Weekly Activity</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                setInputFocusDimension("partner");
-                setHomeInputMode("closing");
-              }}
+              onClick={() => setHomeInputMode("closing")}
               className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 homeInputMode === "closing"
                   ? "bg-primary text-white shadow-sm"
@@ -2228,7 +2574,7 @@ export default function HomeTab({
               }`}
             >
               <span className="material-symbols-outlined text-[17px]">fact_check</span>
-              <span className="truncate">Closing Akhir Bulan (Lot & Rekonsiliasi)</span>
+              <span className="truncate">Input LOT</span>
               {mismatchCount > 0 && (
                 <span
                   className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums ${
@@ -2256,8 +2602,9 @@ export default function HomeTab({
 
           {homeInputMode === "weekly" ? (
             <div className="space-y-5">
-              {/* Top Controls: Crops Selector */}
+              {/* Top Controls: Crops Selector (partner) or Hybrid + Channel Category Selector (hybrid) */}
               {(inputFocusDimension === "partner" ||
+                hybridsForSelectedCrop.length > 0 ||
                 hybridModeChannelCategoryMeta.categories.length > 0) && (
                 <div className="bg-white p-4 rounded-[24px] shadow-[0_12px_32px_rgba(21,75,226,0.12)] border border-[#edecff]">
                   {inputFocusDimension === "partner" ? (
@@ -2307,68 +2654,119 @@ export default function HomeTab({
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
-                          Pilihan Category Channel
-                        </label>
-                        <span className="text-[10px] font-semibold text-[#635b6e]">
-                          Kategori:{" "}
-                          <strong className="text-[#181a2c]">
-                            {effectiveChannelCategory === "All"
-                              ? "Semua Kategori"
-                              : effectiveChannelCategory}
-                          </strong>
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedChannelCategory("All")}
-                          className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                            effectiveChannelCategory === "All"
-                              ? "bg-primary border-primary text-white shadow-sm"
-                              : "bg-[#fbf8ff] border-[#e6e7f7] text-[#434655] hover:bg-[#f4f2ff]"
-                          }`}
-                        >
-                          <span>Semua</span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums ${
-                              effectiveChannelCategory === "All"
-                                ? "bg-white/20 text-white"
-                                : "bg-white border border-[#e6e7f7] text-[#635b6e]"
-                            }`}
-                          >
-                            {hybridModeAllPartnerRows.length}
-                          </span>
-                        </button>
-                        {hybridModeChannelCategoryMeta.categories.map((cat) => {
-                          const isSel = effectiveChannelCategory === cat;
-                          const count = hybridModeChannelCategoryMeta.counts[cat] || 0;
-                          return (
+                    <div className="space-y-3">
+                      {hybridModeChannelCategoryMeta.categories.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
+                              Pilihan Category Channel
+                            </label>
+                            <span className="text-[10px] font-semibold text-[#635b6e]">
+                              Kategori:{" "}
+                              <strong className="text-[#181a2c]">
+                                {effectiveChannelCategory === "All"
+                                  ? "Semua Kategori"
+                                  : effectiveChannelCategory}
+                              </strong>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
                             <button
-                              key={cat}
                               type="button"
-                              onClick={() => setSelectedChannelCategory(cat)}
+                              onClick={() => setSelectedChannelCategory("All")}
                               className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                                isSel
+                                effectiveChannelCategory === "All"
                                   ? "bg-primary border-primary text-white shadow-sm"
                                   : "bg-[#fbf8ff] border-[#e6e7f7] text-[#434655] hover:bg-[#f4f2ff]"
                               }`}
                             >
-                              <span>{cat}</span>
+                              <span>Semua</span>
                               <span
                                 className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums ${
-                                  isSel
+                                  effectiveChannelCategory === "All"
                                     ? "bg-white/20 text-white"
                                     : "bg-white border border-[#e6e7f7] text-[#635b6e]"
                                 }`}
                               >
-                                {count}
+                                {hybridModeAllPartnerRows.length}
                               </span>
                             </button>
-                          );
-                        })}
+                            {hybridModeChannelCategoryMeta.categories.map((cat) => {
+                              const isSel = effectiveChannelCategory === cat;
+                              const count = hybridModeChannelCategoryMeta.counts[cat] || 0;
+                              return (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  onClick={() => setSelectedChannelCategory(cat)}
+                                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                                    isSel
+                                      ? "bg-primary border-primary text-white shadow-sm"
+                                      : "bg-[#fbf8ff] border-[#e6e7f7] text-[#434655] hover:bg-[#f4f2ff]"
+                                  }`}
+                                >
+                                  <span>{cat}</span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums ${
+                                      isSel
+                                        ? "bg-white/20 text-white"
+                                        : "bg-white border border-[#e6e7f7] text-[#635b6e]"
+                                    }`}
+                                  >
+                                    {count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div
+                        className={`space-y-1.5 ${
+                          hybridModeChannelCategoryMeta.categories.length > 0
+                            ? "pt-2.5 border-t border-[#eceefe]"
+                            : ""
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
+                            Pilihan Hybrid ({effectiveWeeklyCrop})
+                          </label>
+                          {effectiveTopHybrid && (
+                            <span className="text-[10px] font-semibold text-[#635b6e]">
+                              Aktif:{" "}
+                              <strong className="text-[#181a2c]">
+                                {effectiveTopHybrid.hybridName}
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+                        {hybridsForSelectedCrop.length === 0 ? (
+                          <div className="text-xs text-[#8E94B7] px-1">
+                            Belum ada hybrid untuk komoditas {effectiveWeeklyCrop}.
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {hybridsForSelectedCrop.map((h) => {
+                              const isSel = effectiveTopHybrid?.hybridKey === h.hybridKey;
+                              return (
+                                <button
+                                  key={h.hybridKey}
+                                  type="button"
+                                  onClick={() => setSelectedTopHybridKey(h.hybridKey)}
+                                  className={`py-1.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                                    isSel
+                                      ? "bg-primary border-primary text-white shadow-sm"
+                                      : "bg-[#fbf8ff] border-[#e6e7f7] text-[#434655] hover:bg-[#f4f2ff]"
+                                  }`}
+                                >
+                                  {h.hybridName}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -2501,17 +2899,6 @@ export default function HomeTab({
                             );
                           })()}
 
-                          <th
-                            rowSpan={2}
-                            className="px-2.5 py-2 text-left border-r border-[#e6e7f7] min-w-[215px] align-middle bg-[#f8f9ff]"
-                          >
-                            <div className="flex flex-col gap-0.5">
-                              <span>Existing Stock</span>
-                              <span className="text-[9px] font-semibold normal-case text-[#8E94B7]">
-                                Daftar LOT &amp; Qty saat ini
-                              </span>
-                            </div>
-                          </th>
 
                           {(() => {
                             const openFiltered = "opening" in columnFilters;
@@ -2759,8 +3146,6 @@ export default function HomeTab({
                         {(() => {
                           let footerOpening = 0;
                           let footerEndInv = 0;
-                          let footerExistingLotCount = 0;
-                          let footerExistingStockKg = 0;
                           const footerWeekTotals: Record<WeekKey, { in: number; pog: number }> = {
                             w1: { in: 0, pog: 0 },
                             w2: { in: 0, pog: 0 },
@@ -2795,19 +3180,6 @@ export default function HomeTab({
 
                             footerOpening = Number((footerOpening + item.openingKg).toFixed(4));
                             footerEndInv = Number((footerEndInv + totalMonthStockKg).toFixed(4));
-                            const activeRowLots = (item.lotRows || []).filter(
-                              (lr) => String(lr?.condition || "").trim().toLowerCase() !== "habis",
-                            );
-                            footerExistingLotCount += (item.lotRows || []).length;
-                            footerExistingStockKg = Number(
-                              (
-                                footerExistingStockKg +
-                                activeRowLots.reduce(
-                                  (acc, lr) => acc + safeParseFloat(lr?.stock),
-                                  0,
-                                )
-                              ).toFixed(4),
-                            );
 
                             const rowBgClass = isHighlighted
                               ? "bg-amber-50"
@@ -2870,101 +3242,6 @@ export default function HomeTab({
                                       )}
                                     </div>
                                   </div>
-                                </td>
-
-                                <td className="px-2.5 py-2 border-r border-[#e6e7f7] align-middle min-w-[215px]">
-                                  {item.lotRows && item.lotRows.length > 0 ? (
-                                    <div className="space-y-1.5 max-w-[260px]">
-                                      {item.lotRows.map((lotItem: any, lotIdx: number) => {
-                                        const isHabis =
-                                          String(lotItem?.condition || "").trim().toLowerCase() ===
-                                          "habis";
-                                        const isPendingLot =
-                                          Boolean(lotItem?.isNew) ||
-                                          Boolean(lotItem?.isEdited) ||
-                                          isHabis;
-                                        const lotStockNum = isHabis
-                                          ? 0
-                                          : safeParseFloat(lotItem?.stock);
-                                        const expLabel =
-                                          !lotItem?.expired ||
-                                          lotItem.expired === "N/A" ||
-                                          lotItem.expired === "-"
-                                            ? extractExpFromLot(lotItem?.lot || "")
-                                            : lotItem.expired;
-                                        return (
-                                          <div
-                                            key={lotItem?.id || `${item.rowKey}-lot-${lotIdx}`}
-                                            className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border text-[10px] ${
-                                              isPendingLot
-                                                ? "bg-amber-50 border-amber-300"
-                                                : "bg-[#f8f9ff] border-[#e6e7f7]"
-                                            }`}
-                                          >
-                                            <div className="min-w-0 flex-1">
-                                              <div className="flex items-center gap-1 flex-wrap">
-                                                <span className="font-bold text-[#181a2c] truncate">
-                                                  {lotItem?.lot || "-"}
-                                                </span>
-                                                <span className="font-mono font-extrabold text-primary whitespace-nowrap">
-                                                  {fmtKg(lotStockNum)} Kg
-                                                </span>
-                                                {isHabis && (
-                                                  <span className="px-1 py-0.5 rounded bg-orange-100 text-orange-800 text-[8px] font-bold uppercase">
-                                                    Hapus
-                                                  </span>
-                                                )}
-                                                {!isHabis && lotItem?.isNew && (
-                                                  <span className="px-1 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[8px] font-bold uppercase">
-                                                    Baru
-                                                  </span>
-                                                )}
-                                              </div>
-                                              {expLabel && expLabel !== "-" && (
-                                                <div className="text-[9px] text-red-600 font-semibold leading-tight">
-                                                  EXP: {expLabel}
-                                                  {lotItem?.aging !== undefined &&
-                                                  lotItem?.aging !== ""
-                                                    ? ` · ${lotItem.aging} BLN`
-                                                    : ""}
-                                                </div>
-                                              )}
-                                            </div>
-                                            <div className="flex items-center gap-1 shrink-0">
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setEditModal({ isOpen: true, item: lotItem })
-                                                }
-                                                className="size-6 rounded-md bg-white hover:bg-[#edecff] text-primary border border-[#dce2ff] flex items-center justify-center cursor-pointer"
-                                                title="Edit LOT"
-                                              >
-                                                <span className="material-symbols-outlined text-[13px]">
-                                                  edit_square
-                                                </span>
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setDeleteModal({ isOpen: true, item: lotItem })
-                                                }
-                                                className="size-6 rounded-md bg-white hover:bg-red-50 text-red-500 border border-red-200 flex items-center justify-center cursor-pointer"
-                                                title="Hapus LOT"
-                                              >
-                                                <span className="material-symbols-outlined text-[13px]">
-                                                  delete_sweep
-                                                </span>
-                                              </button>
-                                            </div>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  ) : (
-                                    <span className="text-[10px] font-medium text-[#8E94B7]">
-                                      Belum ada LOT
-                                    </span>
-                                  )}
                                 </td>
 
                                 <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-xs text-[#434655] border-r border-[#e6e7f7] whitespace-nowrap align-middle">
@@ -3073,7 +3350,7 @@ export default function HomeTab({
                             return (
                               <tr>
                                 <td
-                                  colSpan={14}
+                                  colSpan={13}
                                   className="px-6 py-8 text-center text-xs text-[#8E94B7]"
                                 >
                                   <div className="flex flex-col items-center gap-2">
@@ -3102,9 +3379,6 @@ export default function HomeTab({
                               <tr className="bg-[#eef2ff]/75 border-b-2 border-[#dce2ff] font-bold text-xs">
                                 <td className="sticky left-0 z-10 bg-[#eef2ff] px-2.5 py-2 text-[#181a2c] border-r border-[#e6e7f7] w-[125px] min-w-[118px] max-w-[132px] whitespace-normal leading-tight">
                                   Total ({filteredComputedRows.length})
-                                </td>
-                                <td className="px-2.5 py-2.5 text-left font-mono tabular-nums text-[11px] text-primary border-r border-[#e6e7f7] whitespace-nowrap">
-                                  {footerExistingLotCount} LOT · {fmtKg(footerExistingStockKg)} Kg
                                 </td>
                                 <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#434655] border-r border-[#e6e7f7] whitespace-nowrap">
                                   {fmtKg(footerOpening)} Kg
@@ -3135,44 +3409,6 @@ export default function HomeTab({
                   </div>
                 )}
 
-                <div className="border-t border-[#e6e7f7] bg-[#fcfcff] p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-                  <DetailItemSection
-                    embedded
-                    items={displayedExistingStockItems}
-                    onEdit={(item) => setEditModal({ isOpen: true, item })}
-                    onDelete={(item) => setDeleteModal({ isOpen: true, item })}
-                    onUploadActivity={handleUploadActivity}
-                    isSyncing={isSyncing}
-                    hasChanges={hasChanges}
-                    title="Existing Stock"
-                    subtitle={
-                      inputFocusDimension === "partner"
-                        ? selectedKiosk
-                        : effectiveTopHybrid?.hybridName || "Hybrid"
-                    }
-                    category={
-                      inputFocusDimension === "partner"
-                        ? selectedCategory
-                        : effectiveTopHybrid?.cropType
-                    }
-                    kiosks={kiosks}
-                    filterBelowMonth={filterBelowMonth}
-                    activeInputMonthKey={activeInputMonthKey}
-                    activeInputWeekKey={activeInputWeekKey}
-                    activitySyncError={activitySyncError}
-                    onDismissActivitySyncError={onDismissActivitySyncError}
-                    onDiscardChanges={onDiscardChanges}
-                    onCopyRules={onCopyRules}
-                    onShowRulesModal={onShowRulesModal}
-                    copiedRules={copiedRules}
-                    rulesConsoleUrl={rulesConsoleUrl}
-                    rulesProjectId={rulesProjectId}
-                    rulesFingerprint={rulesFingerprint}
-                    isAuthorizedFirebase={isAuthorizedFirebase}
-                    onConnectGoogle={onConnectGoogle}
-                  />
-                  {renderAddLotSection(true)}
-                </div>
               </div>
 
               {activeFilterCol &&
@@ -3509,9 +3745,7 @@ export default function HomeTab({
               )}
             </div>
           ) : (
-            <>
-              {/* Panel Rekonsiliasi Akhir Bulan (Mingguan W1-W4 vs Per Lot) */}
-              <div className="bg-white p-5 rounded-[24px] shadow-[0_12px_32px_rgba(21,75,226,0.12)] border border-[#edecff] mb-6 space-y-3.5">
+            <div className="bg-white p-5 rounded-[24px] shadow-[0_12px_32px_rgba(21,75,226,0.12)] border border-[#edecff] mb-6 space-y-3.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold text-[#181a2c]">
@@ -3539,24 +3773,32 @@ export default function HomeTab({
                   </div>
                 )}
 
-                {partnerHybridSummaries.length === 0 ? (
+                {displayedClosingSummaries.length === 0 ? (
                   <div className="py-6 text-center text-xs text-[#8E94B7]">
-                    Belum ada laporan mingguan atau lot untuk direkonsiliasi di mitra ini.
+                    {inputFocusDimension === "hybrid"
+                      ? `Belum ada hybrid untuk komoditas ${effectiveWeeklyCrop}.`
+                      : "Belum ada laporan mingguan atau lot untuk direkonsiliasi di mitra ini."}
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {partnerHybridSummaries.map((summary) => {
+                    {displayedClosingSummaries.map((summary) => {
                       const rec = summary.reconciliation;
                       const isReconcilingThis = reconcilingKey === summary.hybridKey;
+                      const resolvedHybId =
+                        summary.hybridId ||
+                        hybridCatalogLookup.byCleanName.get(summary.hybridKey)?.doc_id;
+                      const hybridReadyRows =
+                        hybridModeClosingMeta.readyPartnerRowsByHybrid[
+                          summary.hybridKey
+                        ] || [];
                       const canFinalize =
-                        rec.hasWeeklyReport &&
-                        rec.isMatched &&
-                        rec.status !== "reconciled" &&
-                        Boolean(selectedPartnerId) &&
-                        Boolean(
-                          summary.hybridId ||
-                            hybridCatalogLookup.byCleanName.get(summary.hybridKey)?.doc_id,
-                        );
+                        inputFocusDimension === "hybrid"
+                          ? hybridReadyRows.length > 0 && Boolean(resolvedHybId)
+                          : rec.hasWeeklyReport &&
+                            rec.isMatched &&
+                            rec.status !== "reconciled" &&
+                            Boolean(selectedPartnerId) &&
+                            Boolean(resolvedHybId);
                       return (
                         <div
                           key={summary.hybridKey}
@@ -3756,32 +3998,6 @@ export default function HomeTab({
                                         lotItem?.pic,
                                       );
 
-                                      const condBadge =
-                                        condLower === "new" || condLower === "baru"
-                                          ? {
-                                              label: "BARU",
-                                              cls: "bg-cyan-100/60 border-cyan-200 text-cyan-800",
-                                            }
-                                          : condLower === "berkurang"
-                                            ? {
-                                                label: "BERKURANG",
-                                                cls: "bg-emerald-100/60 border-emerald-200 text-emerald-800",
-                                              }
-                                            : condLower === "bertambah"
-                                              ? {
-                                                  label: "BERTAMBAH",
-                                                  cls: "bg-[#edecff] border-[#c4c5d8] text-primary",
-                                                }
-                                              : isHabis
-                                                ? {
-                                                    label: "AKAN DIHAPUS",
-                                                    cls: "bg-orange-100/60 border-orange-200 text-orange-850",
-                                                  }
-                                                : {
-                                                    label: "TETAP",
-                                                    cls: "bg-red-100/60 border-red-200 text-red-800",
-                                                  };
-
                                       return (
                                         <div
                                           key={lotItem?.id || `${summary.hybridKey}-lot-${lotIdx}`}
@@ -3797,13 +4013,16 @@ export default function HomeTab({
                                                 <p className="font-bold text-[#181a2c] text-xs sm:text-sm tracking-tight leading-tight">
                                                   {lotItem?.lot || "-"}
                                                 </p>
+                                                {inputFocusDimension === "hybrid" && (
+                                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#eef2ff] border border-[#dce2ff] text-[9px] font-bold text-primary uppercase tracking-wide whitespace-nowrap">
+                                                    <span className="material-symbols-outlined text-[11px] leading-none">
+                                                      storefront
+                                                    </span>
+                                                    {lotItem?.kiosk || kioskInfo?.name || "-"}
+                                                  </span>
+                                                )}
                                                 <span className="px-2 py-0.5 rounded-full bg-red-100/60 border border-red-200 text-[8.5px] font-bold text-red-700 uppercase tracking-wide whitespace-nowrap">
                                                   EXP: {expLabel || "-"}
-                                                </span>
-                                                <span
-                                                  className={`hidden @[520px]:inline-block px-2 py-0.5 rounded-full border text-[8px] font-bold uppercase tracking-wider whitespace-nowrap ${condBadge.cls}`}
-                                                >
-                                                  {condBadge.label}
                                                 </span>
                                               </div>
                                               <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-[#8E94B7] mt-1 font-medium">
@@ -3823,21 +4042,16 @@ export default function HomeTab({
                                                 )}
                                               </div>
                                             </div>
-                                            <div className="flex flex-col items-end gap-0.5 shrink-0 @[520px]:hidden">
-                                              <span
-                                                className={`px-2 py-0.5 rounded-full border text-[8px] font-bold uppercase tracking-wider whitespace-nowrap ${condBadge.cls}`}
-                                              >
-                                                {condBadge.label}
-                                              </span>
-                                              {picName && picName !== "Unknown" && (
+                                            {picName && picName !== "Unknown" && (
+                                              <div className="flex flex-col items-end gap-0.5 shrink-0 @[520px]:hidden">
                                                 <span className="text-[8.5px] text-[#8E94B7] font-semibold uppercase tracking-wider text-right max-w-[120px] truncate">
                                                   PIC:{" "}
                                                   <strong className="text-primary font-bold">
                                                     {picName}
                                                   </strong>
                                                 </span>
-                                              )}
-                                            </div>
+                                              </div>
+                                            )}
                                           </div>
 
                                           <div className="flex items-center justify-between @[520px]:justify-end gap-2 shrink-0 pt-2 border-t border-[#eceefe] @[520px]:pt-0 @[520px]:border-t-0">
@@ -3944,36 +4158,6 @@ export default function HomeTab({
                   </div>
                 )}
               </div>
-
-              {renderAddLotSection(false)}
-
-              <DetailItemSection
-                items={currentKioskItems}
-                onEdit={(item) => setEditModal({ isOpen: true, item })}
-                onDelete={(item) => setDeleteModal({ isOpen: true, item })}
-                onUploadActivity={handleUploadActivity}
-                isSyncing={isSyncing}
-                hasChanges={hasChanges}
-                title="Existing Stock"
-                subtitle={selectedKiosk}
-                category={selectedCategory}
-                kiosks={kiosks}
-                filterBelowMonth={filterBelowMonth}
-                activeInputMonthKey={activeInputMonthKey}
-                activeInputWeekKey={activeInputWeekKey}
-                activitySyncError={activitySyncError}
-                onDismissActivitySyncError={onDismissActivitySyncError}
-                onDiscardChanges={onDiscardChanges}
-                onCopyRules={onCopyRules}
-                onShowRulesModal={onShowRulesModal}
-                copiedRules={copiedRules}
-                rulesConsoleUrl={rulesConsoleUrl}
-                rulesProjectId={rulesProjectId}
-                rulesFingerprint={rulesFingerprint}
-                isAuthorizedFirebase={isAuthorizedFirebase}
-                onConnectGoogle={onConnectGoogle}
-              />
-            </>
           )}
 
           <EditModal

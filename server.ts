@@ -6,6 +6,14 @@ import dotenv from "dotenv";
 import {
   initLocalDb,
 } from "./server/sheetsDb";
+import {
+  applyLocalFirestoreMutations,
+  getAllLocalFirestoreCollections,
+  getLocalFirestoreCollection,
+  getLocalFirestoreDoc,
+  loadLocalFirestoreDb,
+  replaceAllLocalFirestoreCollections,
+} from "./server/localFirestoreDb";
 import { handleGetEmployees, handleGetUserProfile } from "./server/employeeUtils";
 import {
   handleGetAccessRules,
@@ -118,6 +126,61 @@ app.use((req, _res, next) => {
   next();
 });
 
+app.get("/api/local-db/all", (_req, res) => {
+  try {
+    const store = getAllLocalFirestoreCollections();
+    return res.json({ status: "success", meta: store._meta, collections: store.collections });
+  } catch (err: any) {
+    return res.status(500).json({ status: "error", message: err?.message || String(err) });
+  }
+});
+
+app.get("/api/local-db/collection/:colName", (req, res) => {
+  try {
+    const docs = getLocalFirestoreCollection(req.params.colName);
+    return res.json({ status: "success", docs });
+  } catch (err: any) {
+    return res.status(500).json({ status: "error", message: err?.message || String(err) });
+  }
+});
+
+app.get("/api/local-db/doc/:colName/:docId", (req, res) => {
+  try {
+    const found = getLocalFirestoreDoc(req.params.colName, req.params.docId);
+    if (!found) {
+      return res.status(404).json({ status: "error", code: "not-found", message: "Document not found" });
+    }
+    return res.json({ status: "success", doc: found });
+  } catch (err: any) {
+    return res.status(500).json({ status: "error", message: err?.message || String(err) });
+  }
+});
+
+app.post("/api/local-db/mutate", async (req, res) => {
+  try {
+    const ops = Array.isArray(req.body?.ops) ? req.body.ops : [];
+    const result = await applyLocalFirestoreMutations(ops);
+    return res.json({ status: "success", ...result });
+  } catch (err: any) {
+    const status = err?.code === "not-found" ? 404 : 500;
+    return res.status(status).json({
+      status: "error",
+      code: err?.code || "internal",
+      message: err?.message || String(err),
+    });
+  }
+});
+
+app.post("/api/local-db/replace-all", async (req, res) => {
+  try {
+    const collections = req.body?.collections || {};
+    const result = await replaceAllLocalFirestoreCollections(collections);
+    return res.json({ status: "success", ...result });
+  } catch (err: any) {
+    return res.status(500).json({ status: "error", message: err?.message || String(err) });
+  }
+});
+
 app.all("/api", async (req, res) => {
   const action = (req.query.action || req.body?.action) as string;
   const user = (req.query.user || req.body?.user) as string;
@@ -166,6 +229,7 @@ app.all("/api", async (req, res) => {
 
 async function startServer() {
   initLocalDb();
+  loadLocalFirestoreDb();
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },

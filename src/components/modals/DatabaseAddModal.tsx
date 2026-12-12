@@ -102,11 +102,8 @@ export const DatabaseAddModal: React.FC<DatabaseAddModalProps> = ({
     };
     return map[m] || "apr";
   });
-  const [opInKg, setOpInKg] = useState("0");
-  const [opIdleKg, setOpIdleKg] = useState("0");
-  const [opPogKg, setOpPogKg] = useState("0");
+  const [opStockKg, setOpStockKg] = useState("0");
   const [opUpdatedBy, setOpUpdatedBy] = useState<OpnameUpdatedBy>("sales");
-  const [isIdleManual, setIsIdleManual] = useState(false);
 
   const fsHybrids = firestoreDataset?.hybrids || [];
   const fsLots = firestoreDataset?.lots || [];
@@ -161,11 +158,8 @@ export const DatabaseAddModal: React.FC<DatabaseAddModalProps> = ({
     setDrExpDate("");
     setDrQtyKg("0");
     setOpLotNo("");
-    setOpInKg("0");
-    setOpIdleKg("0");
-    setOpPogKg("0");
+    setOpStockKg("0");
     setOpUpdatedBy("sales");
-    setIsIdleManual(false);
     if (hybridsCol.length > 0 && !selectedHybridId) {
       setSelectedHybridId(hybridsCol[0].doc_id);
       setDrHybridId(hybridsCol[0].doc_id);
@@ -178,17 +172,6 @@ export const DatabaseAddModal: React.FC<DatabaseAddModalProps> = ({
       setOpCheckerId(employeesCol[0].doc_id);
     }
   }, [isOpen, initialCollection, activeDivision, hybridsCol, partnersCol, employeesCol]);
-
-  useEffect(() => {
-    setIsIdleManual(false);
-  }, [opPartnerId, opLotNo, opMonthKey, opCropYear]);
-
-  useEffect(() => {
-    if (!isOpen || targetCol !== "opname_logs" || isIdleManual) return;
-    const pogNum = Math.max(0, Number(opPogKg) || 0);
-    const autoIdle = Number((opCarryoverInfo.priorCarryover - pogNum).toFixed(4));
-    setOpIdleKg(String(autoIdle));
-  }, [isOpen, targetCol, isIdleManual, opCarryoverInfo.priorCarryover, opPogKg]);
 
   // Auto-derive expired date when Lot No changes
   useEffect(() => {
@@ -275,9 +258,7 @@ export const DatabaseAddModal: React.FC<DatabaseAddModalProps> = ({
           checker_id: opCheckerId || null,
           crop_year: opCropYear,
           monthKey: opMonthKey,
-          inKg: Number(opInKg) || 0,
-          idleKg: Number(opIdleKg) || 0,
-          pogKg: Number(opPogKg) || 0,
+          stockKg: Math.max(0, Number(opStockKg) || 0),
           updatedBy: opUpdatedBy,
           existingLots: fsLots,
           existingLogs: fsOpnameLogs,
@@ -721,71 +702,33 @@ export const DatabaseAddModal: React.FC<DatabaseAddModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider ml-1 mb-1.5 block">
-                      IN (Kg)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={opInKg}
-                      onChange={(e) => setOpInKg(e.target.value)}
-                      className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] focus:border-primary rounded-full px-3 text-xs font-semibold text-[#111] outline-none text-center"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-amber-700 font-bold uppercase tracking-wider ml-1 mb-1.5 block">
-                      IDLE (Kg)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={opIdleKg}
-                      onChange={(e) => {
-                        setIsIdleManual(true);
-                        setOpIdleKg(e.target.value);
-                      }}
-                      className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] focus:border-primary rounded-full px-3 text-xs font-semibold text-[#111] outline-none text-center"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-blue-700 font-bold uppercase tracking-wider ml-1 mb-1.5 block">
-                      POG (Kg)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={opPogKg}
-                      onChange={(e) => setOpPogKg(e.target.value)}
-                      className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] focus:border-primary rounded-full px-3 text-xs font-semibold text-[#111] outline-none text-center"
-                    />
-                  </div>
+                <div>
+                  <label className="text-[10px] text-[#154be2] font-bold uppercase tracking-wider ml-1 mb-1.5 block">
+                    Stock Total (Kg)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={opStockKg}
+                    onChange={(e) => setOpStockKg(e.target.value)}
+                    placeholder="Contoh: 120"
+                    className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] focus:border-primary rounded-full px-4 text-xs font-bold font-mono text-[#111] outline-none"
+                  />
                 </div>
 
                 <div className="p-3 rounded-2xl bg-[#fbf8ff] border border-[#edecff] text-[11px] space-y-1">
                   <div className="flex items-center justify-between text-[#635b6e]">
-                    <span>Carryover Bulan Sebelumnya</span>
+                    <span>Stok Bulan Sebelumnya</span>
                     <span className="font-bold text-[#181a2c]">
                       {opCarryoverInfo.priorCarryover.toLocaleString("id-ID")} Kg
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-[#635b6e]">
-                    <span>Idle (Carryover - POG)</span>
-                    <span className="font-bold text-amber-700">
-                      {(Number(opIdleKg) || 0).toLocaleString("id-ID")} Kg
-                    </span>
-                  </div>
                   <div className="flex items-center justify-between pt-1 border-t border-[#edecff] text-[#181a2c]">
-                    <span className="font-bold">Estimasi Real Stock Akhir</span>
+                    <span className="font-bold">Stock Total Tersimpan ({opMonthKey.toUpperCase()})</span>
                     <span className="font-extrabold text-[#154be2]">
-                      {Math.max(
-                        0,
-                        Number(((Math.max(0, Number(opInKg) || 0)) + (Number(opIdleKg) || 0)).toFixed(4)),
-                      ).toLocaleString("id-ID")}{" "}
-                      Kg
+                      {Math.max(0, Number(opStockKg) || 0).toLocaleString("id-ID")} Kg
                     </span>
                   </div>
                   {opCarryoverInfo.hasExistingMonth && (

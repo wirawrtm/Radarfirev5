@@ -85,6 +85,63 @@ import {
 } from "../utils/firestoreNormalization";
 import { cleanForMatch, extractExpFromLot, getValidCategory } from "../utils/formatters";
 import { isLikelyNetworkError } from "../utils/offlineQueue";
+import { isLocalDbOnlyMode } from "../localMode";
+import {
+  fetchAllLocalDbCollections,
+  fetchLocalDbCollection,
+  fetchLocalDbDoc,
+  mutateLocalDb,
+  type LocalDbMutationRequestOp,
+} from "./localDbClient";
+
+async function fsDocExistsAndData(
+  colName: string,
+  docId: string,
+): Promise<{ exists: () => boolean; id: string; data: () => Record<string, any> | undefined }> {
+  if (isLocalDbOnlyMode()) {
+    const docData = await fetchLocalDbDoc<Record<string, any>>(colName, docId);
+    return {
+      exists: () => Boolean(docData),
+      id: docId,
+      data: () => docData || undefined,
+    };
+  }
+  const snap = await getDoc(doc(db, colName, docId));
+  return {
+    exists: () => snap.exists(),
+    id: snap.id,
+    data: () => snap.data() as Record<string, any> | undefined,
+  };
+}
+
+async function fsSetDoc(colName: string, docId: string, data: Record<string, any>): Promise<void> {
+  if (isLocalDbOnlyMode()) {
+    await mutateLocalDb([{ type: "set", colName, docId, data }]);
+    return;
+  }
+  await setDoc(doc(db, colName, docId), data);
+}
+
+async function fsUpdateDoc(
+  colName: string,
+  docId: string,
+  data: Record<string, any>,
+  opts?: { strictUpdate?: boolean },
+): Promise<void> {
+  if (isLocalDbOnlyMode()) {
+    await mutateLocalDb([{ type: "update", colName, docId, data, strictUpdate: opts?.strictUpdate }]);
+    return;
+  }
+  await updateDoc(doc(db, colName, docId), data);
+}
+
+async function fsDeleteDoc(colName: string, docId: string): Promise<void> {
+  if (isLocalDbOnlyMode()) {
+    await mutateLocalDb([{ type: "delete", colName, docId }]);
+    return;
+  }
+  await deleteDoc(doc(db, colName, docId));
+}
 
 export interface FirestoreAllData {
   dataset: NormalizedDataset;
@@ -123,6 +180,7 @@ const getScopedQuery = (colName: string, _user?: User | null) => {
 const bootstrapInFlight = new Map<string, Promise<void>>();
 
 export async function ensureUserBootstrap(user: User): Promise<void> {
+  if (isLocalDbOnlyMode()) return;
   if (!user?.uid || !user.email) return;
   if (isFirestoreQuotaCooldownActive()) return;
 
@@ -391,11 +449,22 @@ function enrichLogsWithSku(rawLogs: OpnameLogFsDoc[]): OpnameLogFsDoc[] {
     const sku = String(
       l.sku || skuMetaStore.opname_logs.get(l.doc_id) || skuMetaStore.lots.get(l.lot_no) || "",
     ).trim();
+    const normalizedMonths: Record<string, MonthlyOpnameCell | null> = {};
+    let runningStock = 0;
+    FISCAL_MONTH_COLS.forEach(({ key }) => {
+      const rawCell = (l as any)[key];
+      const cleanCell = rawCell ? sanitizeMonthCell(rawCell, runningStock) : null;
+      normalizedMonths[key] = cleanCell;
+      if (cleanCell) {
+        runningStock = cleanCell.stock;
+      }
+    });
     return {
       ...l,
+      ...normalizedMonths,
       ...(sku ? { sku } : {}),
       _key: l.doc_id,
-    };
+    } as OpnameLogFsDoc;
   });
 }
 
@@ -443,6 +512,7 @@ async function raceTimeout<T>(promise: Promise<T>, ms: number, msg: string): Pro
  * Should only be called sparingly (e.g., tab focus with >= 5 min cooldown).
  */
 export async function checkHasRemoteUpdates(sinceMs: number): Promise<boolean> {
+  if (isLocalDbOnlyMode()) return false;
   if (!sinceMs || sinceMs <= 0) return false;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
   if (isFirestoreQuotaCooldownActive()) return false;
@@ -635,6 +705,11 @@ async function fetchCollectionViaRest<T>(colName: string, user?: User | null): P
 export async function fetchEmployeesOnlyFirestore(
   user: User | null,
 ): Promise<EmployeeFsDoc[]> {
+  if (isLocalDbOnlyMode()) {
+    const docs = await fetchLocalDbCollection<EmployeeFsDoc>("employees");
+    void writeCachedCollection("employees", docs as Array<Record<string, any>>);
+    return docs;
+  }
   if (isFirestoreQuotaCooldownActive()) {
     const cached = await readColFromLocalCache<EmployeeFsDoc>("employees", user);
     if (cached && cached.length > 0) return cached;
@@ -669,6 +744,47 @@ export async function fetchAllFirestoreData(
   user: User | null,
   options?: { forceFull?: boolean },
 ): Promise<FirestoreAllData> {
+  if (isLocalDbOnlyMode()) {
+    const { collections } = await fetchAllLocalDbCollections();
+    const accessDocs = collections.access_rules || [];
+    const employees = (collections.employees || []) as EmployeeFsDoc[];
+    const partners = (collections.partners || []) as PartnerFsDoc[];
+    const rawHybrids = (collections.hybrids || []) as HybridFsDoc[];
+    const rawLots = (collections.lots || []) as LotFsDoc[];
+    const rawDrShipments = (collections.dr_shipments || []) as DrShipmentFsDoc[];
+    const rawOpnameLogs = (collections.opname_logs || []) as OpnameLogFsDoc[];
+    const rawWeekConfigs = (collections.week_configs || []) as WeekConfigFsDoc[];
+    const rawWeeklyCommitments = (collections.weekly_commitments || []) as WeeklyCommitmentFsDoc[];
+    const rawWeeklyPartnerReports = (collections.weekly_partner_reports || []) as WeeklyPartnerReportFsDoc[];
+
+    const accessRules = parseAccessAndSkuMetaDocs(accessDocs);
+    const hybrids = rawHybrids.map(unpackHybridDoc);
+    const lots = enrichLotsWithSku(rawLots);
+    const dr_shipments = enrichDrWithSku(rawDrShipments);
+    const opname_logs = enrichLogsWithSku(rawOpnameLogs);
+    const week_configs = rawWeekConfigs.map((wc) => normalizeWeekConfigDoc(wc));
+    const weekly_commitments = rawWeeklyCommitments.map((c) => normalizeWeeklyCommitmentDoc(c));
+    const weekly_partner_reports = rawWeeklyPartnerReports.map((r) => normalizeWeeklyPartnerReportDoc(r));
+
+    writeLastSyncMs(Date.now());
+    return {
+      dataset: {
+        employees,
+        partners,
+        hybrids,
+        lots,
+        dr_shipments,
+        opname_logs,
+        week_configs,
+        weekly_commitments,
+        weekly_partner_reports,
+      },
+      accessRules,
+      syncMode: "full",
+      quotaExceeded: false,
+    };
+  }
+
   const isBrowserOffline = typeof navigator !== "undefined" && navigator.onLine === false;
   if (isBrowserOffline) {
     if (options?.forceFull) {
@@ -1015,6 +1131,9 @@ export function subscribeToFirestoreCollections(
   onUpdate: (partial: Partial<FirestoreAllData>) => void,
   onError?: (error: unknown, colName: string) => void,
 ): Unsubscribe {
+  if (isLocalDbOnlyMode()) {
+    return () => {};
+  }
   const unsubs: Unsubscribe[] = [];
   let cachedHybrids: any[] | null = null;
   let cachedLots: LotFsDoc[] | null = null;
@@ -1245,6 +1364,44 @@ async function commitInChunks(
     }
   };
 
+  if (isLocalDbOnlyMode()) {
+    const localOps: LocalDbMutationRequestOp[] = ops.map((op) => {
+      if (op.type === "delete") {
+        return { type: "delete", colName: op.colName, docId: op.docId };
+      }
+      if (op.type === "create") {
+        return {
+          type: "set",
+          colName: op.colName,
+          docId: op.docId,
+          data: {
+            ...(op.data || {}),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        };
+      }
+      const updatePayload = { ...(op.data || {}) };
+      delete updatePayload.doc_id;
+      delete updatePayload.ownerUid;
+      delete updatePayload.createdAt;
+      return {
+        type: "update",
+        colName: op.colName,
+        docId: op.docId,
+        data: {
+          ...updatePayload,
+          updatedAt: serverTimestamp(),
+        },
+      };
+    });
+    const LOCAL_BATCH = 250;
+    for (let i = 0; i < localOps.length; i += LOCAL_BATCH) {
+      await mutateLocalDb(localOps.slice(i, i + LOCAL_BATCH));
+    }
+    return;
+  }
+
   const CONCURRENCY = 5;
   for (let w = 0; w < chunks.length; w += CONCURRENCY) {
     const wave = chunks.slice(w, w + CONCURRENCY);
@@ -1304,6 +1461,15 @@ async function resolveServerExistingDocIds(
   const existing = new Set<string>();
   if (uniqueIds.length === 0) return existing;
 
+  if (isLocalDbOnlyMode()) {
+    const docs = await fetchLocalDbCollection<{ doc_id?: string }>(colName);
+    const idSet = new Set(docs.map((d) => toValidDocId(String(d?.doc_id || ""), "")).filter(Boolean));
+    uniqueIds.forEach((id) => {
+      if (idSet.has(id)) existing.add(id);
+    });
+    return existing;
+  }
+
   // Check local IndexedDB cache first (0 server reads for docs already cached locally)
   const uncachedIds: string[] = [];
   await Promise.all(
@@ -1353,6 +1519,10 @@ async function resolveServerExistingDocIds(
 }
 
 async function getExistingDocIds(colName: string, user?: User | null): Promise<Set<string>> {
+  if (isLocalDbOnlyMode()) {
+    const docs = await fetchLocalDbCollection<{ doc_id?: string }>(colName);
+    return new Set(docs.map((d) => String(d?.doc_id || "")).filter(Boolean));
+  }
   try {
     const snap = await raceTimeout(
       getDocs(getScopedQuery(colName, user)),
@@ -1607,9 +1777,12 @@ export async function migrateNormalizedDatasetToFirestore(
       crop_year: clampStr(log.crop_year, 12, "FY2026"),
       ownerUid,
     };
+    let runStock = 0;
     FISCAL_MONTH_COLS.forEach(({ key }) => {
       const c = log[key];
-      payload[key] = c ? sanitizeMonthCell(c) : null;
+      const cleanCell = c ? sanitizeMonthCell(c, runStock) : null;
+      payload[key] = cleanCell;
+      if (cleanCell) runStock = cleanCell.stock;
     });
 
     stage3.push({
@@ -1766,18 +1939,17 @@ export async function upsertPartnerFirestore(
   const ownerUid = user?.uid || "public";
   const docId = toValidDocId(partner.doc_id);
   const path = `partners/${docId}`;
-  const ref = doc(db, "partners", docId);
   let actualCreate = isCreate;
   try {
     const existingSnap = await raceTimeout(
-      getDoc(ref),
+      fsDocExistsAndData("partners", docId),
       8000,
       "Koneksi lambat / timeout saat memeriksa data partner.",
     );
     actualCreate = !existingSnap.exists();
     if (actualCreate) {
       await raceTimeout(
-        setDoc(ref, {
+        fsSetDoc("partners", docId, {
           doc_id: docId,
           partner_name: clampStr(partner.partner_name, 160, docId),
           category: clampStr(partner.category, 40),
@@ -1795,7 +1967,7 @@ export async function upsertPartnerFirestore(
       );
     } else {
       await raceTimeout(
-        updateDoc(ref, {
+        fsUpdateDoc("partners", docId, {
           partner_name: clampStr(partner.partner_name, 160, docId),
           category: clampStr(partner.category, 40),
           pic_employee_id: partner.pic_employee_id ? toValidDocId(partner.pic_employee_id) : null,
@@ -1819,7 +1991,7 @@ export async function deletePartnerFirestore(docId: string): Promise<void> {
   const path = `partners/${cleanId}`;
   try {
     await raceTimeout(
-      deleteDoc(doc(db, "partners", cleanId)),
+      fsDeleteDoc("partners", cleanId),
       12000,
       "Koneksi lambat / timeout saat menghapus data partner.",
     );
@@ -1836,7 +2008,6 @@ export async function upsertEmployeeFirestore(
   const ownerUid = user?.uid || "public";
   const docId = toValidDocId(emp.doc_id);
   const path = `employees/${docId}`;
-  const ref = doc(db, "employees", docId);
   const baseFields = {
     username: clampStr(emp.username, 80),
     full_name: clampStr(emp.full_name, 120, docId),
@@ -1857,14 +2028,14 @@ export async function upsertEmployeeFirestore(
   let actualCreate = isCreate;
   try {
     const existingSnap = await raceTimeout(
-      getDoc(ref),
+      fsDocExistsAndData("employees", docId),
       8000,
       "Koneksi lambat / timeout saat memeriksa data karyawan.",
     );
     actualCreate = !existingSnap.exists();
     if (actualCreate) {
       await raceTimeout(
-        setDoc(ref, {
+        fsSetDoc("employees", docId, {
           doc_id: docId,
           ...baseFields,
           ownerUid,
@@ -1876,7 +2047,7 @@ export async function upsertEmployeeFirestore(
       );
     } else {
       await raceTimeout(
-        updateDoc(ref, {
+        fsUpdateDoc("employees", docId, {
           ...baseFields,
           updatedAt: serverTimestamp(),
         }),
@@ -1894,7 +2065,7 @@ export async function deleteEmployeeFirestore(docId: string): Promise<void> {
   const path = `employees/${cleanId}`;
   try {
     await raceTimeout(
-      deleteDoc(doc(db, "employees", cleanId)),
+      fsDeleteDoc("employees", cleanId),
       12000,
       "Koneksi lambat / timeout saat menghapus data karyawan.",
     );
@@ -2213,6 +2384,12 @@ export async function saveBatchActivityToFirestore(
   // Verify existence using local IndexedDB cache first to avoid wasting daily read quota
   let detectedQuotaExceeded = false;
   const checkLiveDoc = async (colName: string, docId: string) => {
+    if (isLocalDbOnlyMode()) {
+      const localDoc = await fetchLocalDbDoc<Record<string, any>>(colName, docId);
+      return localDoc
+        ? { exists: () => true, data: () => localDoc }
+        : { exists: () => false, data: () => undefined };
+    }
     const localDoc = await readCachedDoc(colName, docId);
     if (localDoc) {
       return { exists: () => true, data: () => localDoc };
@@ -2400,20 +2577,14 @@ export async function saveBatchActivityToFirestore(
       const isEditedMonth = Boolean(item[`edited_${key}`]);
       const rawVal = Number(item[key]);
       const val = Number.isFinite(rawVal) ? rawVal : 0;
-      const itemWeeks = sanitizeWeeksMap(item[`weeks_${key}`]);
       const prevCell = existingLog?.[key];
-      const existingWeeks = sanitizeWeeksMap(prevCell?.weeks);
-      const mergedWeeks = sanitizeWeeksMap({
-        ...(existingWeeks || {}),
-        ...(itemWeeks || {}),
-      });
       const hasVal =
         item[key] !== undefined &&
         item[key] !== null &&
         String(item[key]).trim() !== "" &&
-        (val > 0 || isEditedMonth || Boolean(itemWeeks));
+        (val > 0 || isEditedMonth);
 
-      if (hasVal || prevCell || mergedWeeks) {
+      if (hasVal || prevCell) {
         const updSource =
           item[`upd_${key}`] !== undefined && String(item[`upd_${key}`]).trim() !== ""
             ? item[`upd_${key}`]
@@ -2421,69 +2592,25 @@ export async function saveBatchActivityToFirestore(
 
         const prevStockNum = prev ?? 0;
 
-        if (mergedWeeks && (itemWeeks || (!isEditedMonth && existingWeeks))) {
-          const syncedWeeks =
-            !itemWeeks && existingWeeks
-              ? recalculateWeeksIdle(mergedWeeks, prevStockNum) || mergedWeeks
-              : mergedWeeks;
-          const rolled = rollupMonthCellFromWeeks(
-            syncedWeeks,
-            normalizeOpnameUpdatedBy(updSource),
-            prevStockNum,
-          );
-          if (rolled) {
-            monthPayload[key] = rolled;
-            prev = computeCellEndingStock(rolled, prevStockNum);
-            return;
-          }
-        }
-
-        if (!isEditedMonth && !itemWeeks && prevCell) {
-          const preservedCell: MonthlyOpnameCell = sanitizeMonthCell(prevCell) || {
-            in: Math.max(0, Number(prevCell.in) || 0),
-            idle: Number((Number(prevCell.idle) || 0).toFixed(4)),
-            pog: Math.max(0, Number(prevCell.pog) || 0),
-            updated_by: normalizeOpnameUpdatedBy(prevCell.updated_by || updSource),
-            ...(mergedWeeks ? { weeks: mergedWeeks } : {}),
+        if (!isEditedMonth && prevCell) {
+          const preservedCell = sanitizeMonthCell(prevCell, prevStockNum) || {
+            stock: 0,
+            updated_by: normalizeOpnameUpdatedBy(updSource),
           };
           monthPayload[key] = preservedCell;
-          prev = computeCellEndingStock(preservedCell, prevStockNum);
+          prev = preservedCell.stock;
           return;
         }
 
         const prevCellEnding = prevCell ? computeCellEndingStock(prevCell, prevStockNum) : 0;
         const qty = hasVal ? Math.max(0, val) : Math.max(0, prevCellEnding);
-        const rawInVal = Number(item[`in_${key}`]);
-        const hasItemIn = item[`in_${key}`] !== undefined && Number.isFinite(rawInVal);
-        const inKg =
-          (isEditedMonth || Boolean(item[`has_${key}`])) && hasItemIn
-            ? Math.max(0, rawInVal)
-            : prev === null
-              ? qty
-              : qty > prev
-                ? qty - prev
-                : 0;
-        const rawPogVal = Number(item[`pog_${key}`]);
-        const hasItemPog = item[`pog_${key}`] !== undefined && Number.isFinite(rawPogVal);
-        const pogKg =
-          (isEditedMonth || Boolean(item[`has_${key}`])) && hasItemPog
-            ? Math.max(0, rawPogVal)
-            : prev !== null && qty < prev
-              ? prev - qty
-              : 0;
-        const idleKg = Number(
-          Math.max(-100000000, Math.min(100000000, prevStockNum - pogKg)).toFixed(4),
-        );
-        const shouldIncludeWeeks = Boolean(itemWeeks || (!isEditedMonth && mergedWeeks));
+        const clampedQty = Number(Math.max(0, Math.min(100000000, qty)).toFixed(4));
         const nextCell: MonthlyOpnameCell = {
-          in: inKg,
-          idle: idleKg,
-          pog: pogKg,
+          stock: clampedQty,
           updated_by: normalizeOpnameUpdatedBy(updSource),
-          ...(shouldIncludeWeeks && mergedWeeks ? { weeks: mergedWeeks } : {}),
         };
         monthPayload[key] = nextCell;
-        prev = computeCellEndingStock(nextCell, prevStockNum);
+        prev = nextCell.stock;
       } else if (!existingLog || (key in existingLog && (existingLog as any)[key] !== null)) {
         monthPayload[key] = null;
       }
@@ -2620,17 +2747,8 @@ export async function saveBatchActivityToFirestore(
       return { missing, extra, validCreatedAt, validOwner, validDocIdField, hasDefect };
     };
 
-    const sanitizeCellStrictLegacy = (cell: any): MonthlyOpnameCell | null => {
-      if (!cell || typeof cell !== "object") return null;
-      const inVal = Number(cell.in);
-      const idleVal = Number(cell.idle);
-      const pogVal = Number(cell.pog);
-      return {
-        in: Number.isFinite(inVal) && inVal > 0 ? Number(inVal.toFixed(4)) : 0,
-        idle: Number.isFinite(idleVal) && idleVal > 0 ? Number(idleVal.toFixed(4)) : 0,
-        pog: Number.isFinite(pogVal) && pogVal > 0 ? Number(pogVal.toFixed(4)) : 0,
-        updated_by: cell.updated_by === "admin" ? "admin" : "sales",
-      };
+    const sanitizeCellStrictLegacy = (cell: any, prevStock = 0): MonthlyOpnameCell | null => {
+      return sanitizeMonthCell(cell, prevStock);
     };
 
     const buildLegacyCompatData = (
@@ -2647,10 +2765,12 @@ export async function saveBatchActivityToFirestore(
         crop_year: baseData.crop_year || "FY2026",
         ownerUid: baseData.ownerUid || ownerUid,
       };
+      let runStock = 0;
       FISCAL_MONTH_COLS.forEach(({ key }) => {
-        const cleanCell = sanitizeCellStrictLegacy(baseData[key]);
+        const cleanCell = sanitizeCellStrictLegacy(baseData[key], runStock);
         if (cleanCell !== null) {
           out[key] = cleanCell;
+          runStock = cleanCell.stock;
         } else if (includeNullMonths || (rawDoc && key in rawDoc)) {
           out[key] = null;
         }
@@ -2659,13 +2779,20 @@ export async function saveBatchActivityToFirestore(
     };
 
     const recreateOpnameDocCleanly = async (op: (typeof stage3Logs)[number]) => {
-      const docRef = doc(db, "opname_logs", op.docId);
       const baseFull = op.fullCleanData || op.data || {};
       const fullPayload: Record<string, any> = {
         ...baseFull,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
+      if (isLocalDbOnlyMode()) {
+        await mutateLocalDb([
+          { type: "delete", colName: "opname_logs", docId: op.docId },
+          { type: "set", colName: "opname_logs", docId: op.docId, data: fullPayload },
+        ]);
+        return;
+      }
+      const docRef = doc(db, "opname_logs", op.docId);
       await raceTimeout(deleteDoc(docRef), 12000, "Timeout saat menghapus dokumen opname lama.");
       try {
         await raceTimeout(setDoc(docRef, fullPayload), 12000, "Timeout saat membuat ulang dokumen opname.");
@@ -2724,22 +2851,22 @@ export async function saveBatchActivityToFirestore(
     if (remainingStage3Logs.length > 0) {
       const buildDiagContext = (op: (typeof stage3Logs)[number]) => {
         const rawDoc = rawExistingLogsMap.get(op.docId);
-        const hasWeeks = FISCAL_MONTH_COLS.some(({ key }) => Boolean(op.data?.[key]?.weeks));
         const changedKeys = Object.keys(op.data || {}).join(",");
-        const idles = FISCAL_MONTH_COLS
-          .map(({ key }) => op.data?.[key]?.idle)
+        const stocks = FISCAL_MONTH_COLS
+          .map(({ key }) => op.data?.[key]?.stock)
           .filter((v): v is number => typeof v === "number");
-        const minIdle = idles.length > 0 ? Math.min(...idles) : "none";
+        const minStock = stocks.length > 0 ? Math.min(...stocks) : "none";
         if (!rawDoc) {
-          return `op=${op.type}; hasWeeks=${hasWeeks}; changed=[${changedKeys}]; minIdle=${minIdle}; rawDoc=none`;
+          return `op=${op.type}; changed=[${changedKeys}]; minStock=${minStock}; rawDoc=none`;
         }
-        const rawIdles = FISCAL_MONTH_COLS
-          .map(({ key }) => rawDoc?.[key]?.idle)
-          .filter((v): v is number => typeof v === "number");
-        const rawMinIdle = rawIdles.length > 0 ? Math.min(...rawIdles) : "none";
-        const rawHasWeeks = FISCAL_MONTH_COLS.some(({ key }) => Boolean(rawDoc?.[key]?.weeks));
+        const rawHasLegacyFields = FISCAL_MONTH_COLS.some(
+          ({ key }) =>
+            rawDoc?.[key] &&
+            typeof rawDoc[key] === "object" &&
+            ("in" in rawDoc[key] || "idle" in rawDoc[key] || "pog" in rawDoc[key] || "weeks" in rawDoc[key]),
+        );
         const insp = inspectRawDoc(op.docId, rawDoc);
-        return `op=${op.type}; docOwner=${String(rawDoc.ownerUid)}; auth=${user?.uid || "none"}; createdAtOk=${insp?.validCreatedAt}; docIdOk=${insp?.validDocIdField}; extra=${insp?.extra.join(",") || "none"}; hasWeeks=${hasWeeks}; rawHasWeeks=${rawHasWeeks}; changed=[${changedKeys}]; minIdle=${minIdle}; rawMinIdle=${rawMinIdle}`;
+        return `op=${op.type}; docOwner=${String(rawDoc.ownerUid)}; auth=${user?.uid || "none"}; createdAtOk=${insp?.validCreatedAt}; docIdOk=${insp?.validDocIdField}; extra=${insp?.extra.join(",") || "none"}; rawHasLegacy=${rawHasLegacyFields}; changed=[${changedKeys}]; minStock=${minStock}`;
       };
 
       try {
@@ -2794,7 +2921,7 @@ export async function saveBatchActivityToFirestore(
 
           // Check whether permission-denied was triggered by Firestore daily read quota exhaustion
           let isServerQuotaExhausted = detectedQuotaExceeded || isQuotaExceededError(err);
-          if (!isServerQuotaExhausted) {
+          if (!isServerQuotaExhausted && !isLocalDbOnlyMode()) {
             try {
               await raceTimeout(
                 getDocFromServer(doc(db, "access_rules", "Admin")),
@@ -2817,10 +2944,6 @@ export async function saveBatchActivityToFirestore(
           let diagnosticDetail = "";
           if (failingOp) {
             const insp = rawDoc ? inspectRawDoc(failingOp.docId, rawDoc) : null;
-            const hasNegativeIdle = FISCAL_MONTH_COLS.some(
-              ({ key }) =>
-                Number(failingOp.data?.[key]?.idle) < 0 || Number(rawDoc?.[key]?.idle) < 0,
-            );
             const changedFields = Object.keys(failingOp.data || {}).join(", ") || "cell";
             const diagMatch = errMsgStr.match(/\[diag:\s*([^\]]+)\]/);
             const baseDiag = diagMatch?.[1]
@@ -2848,8 +2971,6 @@ export async function saveBatchActivityToFirestore(
               diagnosticMessage = `Dokumen opname_logs/${failingOp.docId} di database gagal validasi update: ${parts.join("; ")}.`;
             } else if (!user && rawDoc && rawDoc.ownerUid !== "public") {
               diagnosticMessage = `Dokumen opname_logs/${failingOp.docId} dimiliki oleh "${rawDoc.ownerUid}" (sesi tanpa login Admin Google). Klik Lihat Rules / Copy Rules → Buka Console Rules → Paste & Publish di Firebase Console (${firebaseConfig.projectId}), atau Login Admin Google.`;
-            } else if (hasNegativeIdle) {
-              diagnosticMessage = `Update opname_logs/${failingOp.docId} ditolak Rules (${firebaseConfig.projectId}) karena terdapat nilai idle negatif yang belum diizinkan oleh Rules lama. Klik Lihat Rules / Copy Rules → Buka Console Rules → Paste & Publish ulang Rules terbaru di Firebase Console.`;
             } else if (!user) {
               diagnosticMessage = `Rules aktif di Firebase Console (${firebaseConfig.projectId}) masih versi lama sehingga menolak ${failingOp.type} opname_logs/${failingOp.docId} ([${changedFields}]). Pastikan Anda meng-copy dari tombol Lihat Rules / Copy Rules lalu Publish di project ${firebaseConfig.projectId} (database (default)), lalu coba upload lagi.`;
             } else {
@@ -2903,7 +3024,7 @@ export async function addHybridFirestore(
 
   try {
     await raceTimeout(
-      setDoc(doc(db, "hybrids", docId), {
+      fsSetDoc("hybrids", docId, {
         doc_id: docId,
         hybrid_name: cleanName,
         sku: skuVal || null,
@@ -2988,7 +3109,7 @@ export async function addLotFirestore(
   };
 
   const lotSnap = await raceTimeout(
-    getDoc(doc(db, "lots", lotNo)),
+    fsDocExistsAndData("lots", lotNo),
     5000,
     "Timeout memeriksa Lot",
   ).catch(() => null);
@@ -3051,14 +3172,14 @@ export async function resolvePartnerIdByName(
   };
 
   const partnerSnap = await raceTimeout(
-    getDoc(doc(db, "partners", finalId)),
+    fsDocExistsAndData("partners", finalId),
     4500,
     "Timeout cek partner baru",
   ).catch(() => null);
   try {
     if (!partnerSnap || !partnerSnap.exists()) {
       await raceTimeout(
-        setDoc(doc(db, "partners", finalId), {
+        fsSetDoc("partners", finalId, {
           doc_id: finalId,
           partner_name: newName,
           category: "R1",
@@ -3120,7 +3241,7 @@ export async function addDrShipmentFirestore(
     (l) => toValidDocId(l.doc_id) === lotNo,
   );
   const lotSnap = await raceTimeout(
-    getDoc(doc(db, "lots", lotNo)),
+    fsDocExistsAndData("lots", lotNo),
     5000,
     "Timeout memeriksa Lot DR",
   ).catch(() => null);
@@ -3211,11 +3332,8 @@ export async function addOpnameLogFirestore(
     checker_id: string | null;
     crop_year: string;
     monthKey: (typeof FISCAL_MONTH_COLS)[number]["key"];
-    inKg: number;
-    idleKg: number;
-    pogKg: number;
+    stockKg: number;
     updatedBy?: OpnameUpdatedBy;
-    weeks?: Partial<Record<WeekKey, WeeklyOpnameCell>>;
     existingLots: LotFsDoc[];
     existingLogs: OpnameLogFsDoc[];
   },
@@ -3243,22 +3361,18 @@ export async function addOpnameLogFirestore(
     );
   const logId = existingLog ? toValidDocId(existingLog.doc_id) : preferredLogId;
 
-  const cleanWeeks = sanitizeWeeksMap(params.weeks);
-  const clampedIdle = Number(
-    Math.max(-100000000, Math.min(100000000, Number(params.idleKg) || 0)).toFixed(4),
+  const clampedStock = Number(
+    Math.max(0, Math.min(100000000, Number(params.stockKg) || 0)).toFixed(4),
   );
-  const cell: MonthlyOpnameCell =
-    (cleanWeeks ? rollupMonthCellFromWeeks(cleanWeeks, normalizeOpnameUpdatedBy(params.updatedBy)) : null) || {
-      in: Math.max(0, Number(params.inKg) || 0),
-      idle: clampedIdle,
-      pog: Math.max(0, Number(params.pogKg) || 0),
-      updated_by: normalizeOpnameUpdatedBy(params.updatedBy),
-    };
+  const cell: MonthlyOpnameCell = {
+    stock: clampedStock,
+    updated_by: normalizeOpnameUpdatedBy(params.updatedBy),
+  };
 
   let existingLot = params.existingLots.find((l) => toValidDocId(l.doc_id) === lotNo);
   if (!existingLot) {
     const lotSnap = await raceTimeout(
-      getDoc(doc(db, "lots", lotNo)),
+      fsDocExistsAndData("lots", lotNo),
       4500,
       "Timeout cek lot",
     ).catch(() => null);
@@ -3271,7 +3385,7 @@ export async function addOpnameLogFirestore(
   let resolvedLogId = logId;
   if (!resolvedExistingLog) {
     const prefSnap = await raceTimeout(
-      getDoc(doc(db, "opname_logs", preferredLogId)),
+      fsDocExistsAndData("opname_logs", preferredLogId),
       4500,
       "Timeout cek log opname",
     ).catch(() => null);
@@ -3280,7 +3394,7 @@ export async function addOpnameLogFirestore(
       resolvedLogId = preferredLogId;
     } else {
       const legSnap = await raceTimeout(
-        getDoc(doc(db, "opname_logs", legacyLogId)),
+        fsDocExistsAndData("opname_logs", legacyLogId),
         4500,
         "Timeout cek legacy opname",
       ).catch(() => null);
@@ -3321,13 +3435,18 @@ export async function addOpnameLogFirestore(
       checker_id: checkerId ?? resolvedExistingLog.checker_id ?? null,
       crop_year: cropYear,
     };
+    let runStock = 0;
     FISCAL_MONTH_COLS.forEach(({ key }) => {
-      updatePayload[key] =
-        key === params.monthKey
-          ? cell
-          : resolvedExistingLog[key]
-            ? sanitizeMonthCell(resolvedExistingLog[key])
-            : null;
+      if (key === params.monthKey) {
+        updatePayload[key] = cell;
+        runStock = cell.stock;
+      } else {
+        const sanitized = resolvedExistingLog[key]
+          ? sanitizeMonthCell(resolvedExistingLog[key], runStock)
+          : null;
+        updatePayload[key] = sanitized;
+        if (sanitized) runStock = sanitized.stock;
+      }
     });
     ops.push({
       type: "update" as const,
@@ -3360,26 +3479,7 @@ export async function addOpnameLogFirestore(
     if (logSkuOp) ops.push(logSkuOp);
   }
 
-  try {
-    await commitInChunks(ops, 8, undefined, { suppressPermissionLog: Boolean(cell.weeks) });
-  } catch (err) {
-    if (isPermissionDeniedError(err) && cell.weeks) {
-      const { weeks: _w, ...cellWithoutWeeks } = cell;
-      const fallbackOps = ops.map((op) => {
-        if (op.colName !== "opname_logs") return op;
-        return {
-          ...op,
-          data: {
-            ...op.data,
-            [params.monthKey]: cellWithoutWeeks,
-          },
-        };
-      });
-      await commitInChunks(fallbackOps, 8);
-      return;
-    }
-    throw err;
-  }
+  await commitInChunks(ops, 8);
 }
 
 /**
@@ -3824,11 +3924,15 @@ export async function bulkAddOpnameLogsFirestore(
         ...(checkerId ?? existingLog?.checker_id ? { checker_id: checkerId ?? existingLog?.checker_id } : {}),
         crop_year: cropYear,
       };
+      let runStock = 0;
       FISCAL_MONTH_COLS.forEach(({ key }) => {
         const cell = r.months[key];
         if (cell) {
-          const sanitized = sanitizeMonthCell(cell);
-          if (sanitized) updateData[key] = sanitized;
+          const sanitized = sanitizeMonthCell(cell, runStock);
+          if (sanitized) {
+            updateData[key] = sanitized;
+            runStock = sanitized.stock;
+          }
         }
       });
       logOpsMap.set(logId, {
@@ -3847,9 +3951,12 @@ export async function bulkAddOpnameLogsFirestore(
         crop_year: cropYear,
         ownerUid,
       };
+      let runStock = 0;
       FISCAL_MONTH_COLS.forEach(({ key }) => {
         const cell = r.months[key];
-        createData[key] = cell ? sanitizeMonthCell(cell) : null;
+        const sanitized = cell ? sanitizeMonthCell(cell, runStock) : null;
+        createData[key] = sanitized;
+        if (sanitized) runStock = sanitized.stock;
       });
       logOpsMap.set(logId, {
         type: "create" as const,
@@ -4269,9 +4376,12 @@ export async function bulkUpdateOpnameLogsFirestore(
       crop_year: rawCy.length >= 4 ? rawCy : "FY2026",
     };
 
+    let runStock = 0;
     FISCAL_MONTH_COLS.forEach(({ key }) => {
       const cell = r.months[key];
-      updateData[key] = cell ? sanitizeMonthCell(cell) : null;
+      const sanitized = cell ? sanitizeMonthCell(cell, runStock) : null;
+      updateData[key] = sanitized;
+      if (sanitized) runStock = sanitized.stock;
     });
 
     logOps.push({
@@ -4292,8 +4402,8 @@ export async function bulkUpdateOpnameLogsFirestore(
 }
 
 /**
- * Carry over prior month idle stock balances into a target month cell on existing /opname_logs
- * documents with in=0, pog=0, and updated_by="admin" so sales visits remain untracked until verified.
+ * Carry over prior month stock total balances into a target month cell on existing /opname_logs
+ * documents with updated_by="admin" so sales visits remain untracked until verified.
  */
 export async function carryoverOpnameLogsMonthFirestore(
   items: Array<{
@@ -4318,13 +4428,11 @@ export async function carryoverOpnameLogsMonthFirestore(
 
   for (const item of items) {
     const docId = toValidDocId(item.doc_id, "");
-    const idleKg = Math.max(0, Number(item.idleKg) || 0);
-    if (!docId || idleKg <= 0) continue;
+    const stockKg = Math.max(0, Number(item.idleKg) || 0);
+    if (!docId || stockKg <= 0) continue;
 
     const targetCell: MonthlyOpnameCell = {
-      in: 0,
-      idle: Number(idleKg.toFixed(4)),
-      pog: 0,
+      stock: Number(Math.min(100000000, stockKg).toFixed(4)),
       updated_by: "admin" as OpnameUpdatedBy,
     };
     const existingLog = existingById.get(docId);
@@ -4335,13 +4443,16 @@ export async function carryoverOpnameLogsMonthFirestore(
       updateData.sku = clampStr(existingLog.sku, 80) || null;
       updateData.checker_id = existingLog.checker_id ? toValidDocId(existingLog.checker_id) : null;
       updateData.crop_year = clampStr(existingLog.crop_year || "FY2026", 12, "FY2026");
+      let runStock = 0;
       FISCAL_MONTH_COLS.forEach(({ key }) => {
-        updateData[key] =
-          key === targetMonthKey
-            ? targetCell
-            : existingLog[key]
-              ? sanitizeMonthCell(existingLog[key])
-              : null;
+        if (key === targetMonthKey) {
+          updateData[key] = targetCell;
+          runStock = targetCell.stock;
+        } else {
+          const sanitized = existingLog[key] ? sanitizeMonthCell(existingLog[key], runStock) : null;
+          updateData[key] = sanitized;
+          if (sanitized) runStock = sanitized.stock;
+        }
       });
     } else {
       updateData[targetMonthKey] = targetCell;
@@ -4504,7 +4615,7 @@ export async function lookupLotInfoFirestore(
   if (!lot) {
     try {
       const snap = await raceTimeout(
-        getDoc(doc(db, "lots", lotNo)),
+        fsDocExistsAndData("lots", lotNo),
         5000,
         "Timeout lookup lot",
       );
@@ -4523,7 +4634,7 @@ export async function lookupLotInfoFirestore(
   if (!hybrid && lot.hybrid_id) {
     try {
       const hybSnap = await raceTimeout(
-        getDoc(doc(db, "hybrids", toValidDocId(lot.hybrid_id))),
+        fsDocExistsAndData("hybrids", toValidDocId(lot.hybrid_id)),
         5000,
         "Timeout lookup hybrid",
       );
@@ -4646,54 +4757,43 @@ export async function moveOpnameLogMonthFirestore(
   }
 
   const path = `opname_logs/${toValidDocId(targetLog.doc_id)}`;
-  const sanitizedCell = sanitizeMonthCell(sourceCell);
-  const buildMovePayload = (cellVal: MonthlyOpnameCell | null) => {
-    const payload: Record<string, any> = {
-      partner_id: targetLog.partner_id ? toValidDocId(targetLog.partner_id) : null,
-      lot_no: toValidDocId(targetLog.lot_no),
-      sku: clampStr(targetLog.sku, 80) || null,
-      checker_id: targetLog.checker_id ? toValidDocId(targetLog.checker_id) : null,
-      crop_year: clampStr(targetLog.crop_year || "FY2026", 12, "FY2026"),
-      updatedAt: serverTimestamp(),
-    };
-    FISCAL_MONTH_COLS.forEach(({ key }) => {
-      if (key === sourceKey) {
-        payload[key] = null;
-      } else if (key === targetCol.key) {
-        payload[key] = cellVal;
-      } else {
-        payload[key] = targetLog[key] ? sanitizeMonthCell(targetLog[key]) : null;
-      }
-    });
-    return payload;
+  let runningBeforeSource = 0;
+  for (const { key } of FISCAL_MONTH_COLS) {
+    if (key === sourceKey) break;
+    if (targetLog[key]) {
+      runningBeforeSource = computeCellEndingStock(targetLog[key], runningBeforeSource);
+    }
+  }
+  const sanitizedCell = sanitizeMonthCell(sourceCell, runningBeforeSource);
+  const payload: Record<string, any> = {
+    partner_id: targetLog.partner_id ? toValidDocId(targetLog.partner_id) : null,
+    lot_no: toValidDocId(targetLog.lot_no),
+    sku: clampStr(targetLog.sku, 80) || null,
+    checker_id: targetLog.checker_id ? toValidDocId(targetLog.checker_id) : null,
+    crop_year: clampStr(targetLog.crop_year || "FY2026", 12, "FY2026"),
+    updatedAt: serverTimestamp(),
   };
+  let runStock = 0;
+  FISCAL_MONTH_COLS.forEach(({ key }) => {
+    if (key === sourceKey) {
+      payload[key] = null;
+    } else if (key === targetCol.key) {
+      payload[key] = sanitizedCell;
+      if (sanitizedCell) runStock = sanitizedCell.stock;
+    } else {
+      const s = targetLog[key] ? sanitizeMonthCell(targetLog[key], runStock) : null;
+      payload[key] = s;
+      if (s) runStock = s.stock;
+    }
+  });
 
   try {
     await raceTimeout(
-      updateDoc(
-        doc(db, "opname_logs", toValidDocId(targetLog.doc_id)),
-        buildMovePayload(sanitizedCell),
-      ),
+      fsUpdateDoc("opname_logs", toValidDocId(targetLog.doc_id), payload),
       12000,
       "Koneksi lambat / timeout saat memindahkan bulan opname.",
     );
   } catch (err) {
-    if (isPermissionDeniedError(err) && sanitizedCell?.weeks) {
-      const { weeks: _w, ...cellWithoutWeeks } = sanitizedCell;
-      try {
-        await raceTimeout(
-          updateDoc(
-            doc(db, "opname_logs", toValidDocId(targetLog.doc_id)),
-            buildMovePayload(cellWithoutWeeks),
-          ),
-          12000,
-          "Koneksi lambat / timeout saat memindahkan bulan opname.",
-        );
-        return;
-      } catch (fallbackErr) {
-        handleFirestoreError(fallbackErr, OperationType.UPDATE, path);
-      }
-    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -4709,17 +4809,16 @@ export async function saveWeekConfigFirestore(
   const normalized = normalizeWeekConfigDoc(config, config?.crop_year || "FY2026");
   const docId = toValidDocId(normalized.doc_id || normalized.crop_year, "FY2026");
   const path = `week_configs/${docId}`;
-  const ref = doc(db, "week_configs", docId);
 
   try {
     const snap = await raceTimeout(
-      getDoc(ref),
+      fsDocExistsAndData("week_configs", docId),
       8000,
       "Koneksi lambat / timeout saat memeriksa konfigurasi minggu.",
     );
     if (snap.exists()) {
       await raceTimeout(
-        updateDoc(ref, {
+        fsUpdateDoc("week_configs", docId, {
           crop_year: normalized.crop_year,
           months: normalized.months,
           updatedAt: serverTimestamp(),
@@ -4729,7 +4828,7 @@ export async function saveWeekConfigFirestore(
       );
     } else {
       await raceTimeout(
-        setDoc(ref, {
+        fsSetDoc("week_configs", docId, {
           doc_id: docId,
           crop_year: normalized.crop_year,
           months: normalized.months,
@@ -5625,39 +5724,27 @@ export async function saveLotAdjustmentsFirestore(
           sku: item.sku,
         };
 
-        // Adjust the latest non-empty fiscal month so total stock (in + idle) reflects exact target qtyDelta
-        // without double-counting into both in and idle.
+        // Adjust the latest non-empty fiscal month total stock directly by qtyDelta
         if (Math.abs(item.qtyDelta) > 0.0001) {
           let latestKey: FiscalMonthKey | null = null;
+          let runningStock = 0;
+          let latestStock = 0;
           FISCAL_MONTH_COLS.forEach(({ key }) => {
-            if (item.log[key]) latestKey = key;
+            if (item.log[key]) {
+              latestKey = key;
+              runningStock = computeCellEndingStock(item.log[key], runningStock);
+              latestStock = runningStock;
+            }
           });
           if (latestKey && item.log[latestKey]) {
-            const prevCell = sanitizeMonthCell(item.log[latestKey]);
-            if (prevCell) {
-              const prevIn = prevCell.in || 0;
-              const prevIdle = prevCell.idle || 0;
-              const prevTotal = Number((prevIn + prevIdle).toFixed(4));
-              const targetTotal = Math.max(0, Number((prevTotal + item.qtyDelta).toFixed(4)));
-              let nextIn = 0;
-              let nextIdle = 0;
-              if (targetTotal - prevIdle >= 0) {
-                nextIn = Number((targetTotal - prevIdle).toFixed(4));
-                nextIdle = Number(prevIdle.toFixed(4));
-              } else {
-                nextIn = 0;
-                nextIdle = Number(targetTotal.toFixed(4));
-              }
-              nextIdle = Number(
-                Math.max(-100000000, Math.min(100000000, nextIdle)).toFixed(4),
-              );
-              updatePayload[latestKey] = {
-                in: nextIn,
-                idle: nextIdle,
-                pog: prevCell.pog || 0,
-                updated_by: "admin",
-              };
-            }
+            const targetTotal = Math.max(
+              0,
+              Math.min(100000000, Number((latestStock + item.qtyDelta).toFixed(4))),
+            );
+            updatePayload[latestKey] = {
+              stock: targetTotal,
+              updated_by: "admin",
+            };
           }
         }
 
@@ -5760,10 +5847,9 @@ export async function saveWeeklyPartnerReportCellFirestore(
       hybrid_name: cleanHybridName,
       crop_type: toStrictDivision(params.cropType),
     };
-    const hybRef = doc(db, "hybrids", newHybId);
     try {
       await raceTimeout(
-        setDoc(hybRef, {
+        fsSetDoc("hybrids", newHybId, {
           doc_id: newHybId,
           hybrid_name: newHybridDoc.hybrid_name,
           sku: null,
@@ -5815,38 +5901,46 @@ export async function saveWeeklyPartnerReportCellFirestore(
   }
 
   let existsOnServer = false;
-  try {
-    const localCached = await readCachedDoc<Record<string, any>>("weekly_partner_reports", reportDocId);
-    if (localCached) {
+  if (isLocalDbOnlyMode()) {
+    const localDoc = await fetchLocalDbDoc<Record<string, any>>("weekly_partner_reports", reportDocId);
+    if (localDoc) {
       existsOnServer = true;
-      rawExisting = { doc_id: reportDocId, ...localCached };
-    } else {
-      const cachedSnap = await getDocFromCache(reportRef);
-      if (cachedSnap.exists()) {
-        existsOnServer = true;
-        rawExisting = { doc_id: reportDocId, ...(cachedSnap.data() as Record<string, any>) };
-      }
+      rawExisting = { doc_id: reportDocId, ...localDoc };
     }
-  } catch {
-    // ignore cache miss
-  }
-  if (!existsOnServer && !isFirestoreQuotaCooldownActive()) {
+  } else {
     try {
-      const liveSnap = await raceTimeout(
-        getDoc(reportRef),
-        6000,
-        `Timeout memeriksa weekly_partner_reports/${reportDocId}`,
-      );
-      if (liveSnap.exists()) {
+      const localCached = await readCachedDoc<Record<string, any>>("weekly_partner_reports", reportDocId);
+      if (localCached) {
         existsOnServer = true;
-        rawExisting = { doc_id: reportDocId, ...(liveSnap.data() as Record<string, any>) };
+        rawExisting = { doc_id: reportDocId, ...localCached };
+      } else {
+        const cachedSnap = await getDocFromCache(reportRef);
+        if (cachedSnap.exists()) {
+          existsOnServer = true;
+          rawExisting = { doc_id: reportDocId, ...(cachedSnap.data() as Record<string, any>) };
+        }
       }
-    } catch (err) {
-      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded();
+    } catch {
+      // ignore cache miss
+    }
+    if (!existsOnServer && !isFirestoreQuotaCooldownActive()) {
+      try {
+        const liveSnap = await raceTimeout(
+          getDoc(reportRef),
+          6000,
+          `Timeout memeriksa weekly_partner_reports/${reportDocId}`,
+        );
+        if (liveSnap.exists()) {
+          existsOnServer = true;
+          rawExisting = { doc_id: reportDocId, ...(liveSnap.data() as Record<string, any>) };
+        }
+      } catch (err) {
+        if (isQuotaExceededError(err)) markFirestoreQuotaExceeded();
+        existsOnServer = Boolean(cachedInMemory);
+      }
+    } else if (!existsOnServer) {
       existsOnServer = Boolean(cachedInMemory);
     }
-  } else if (!existsOnServer) {
-    existsOnServer = Boolean(cachedInMemory);
   }
 
   const prevMonth = sanitizeWeeklyPartnerReportMonth(rawExisting?.[params.monthKey]);
@@ -5898,7 +5992,7 @@ export async function saveWeeklyPartnerReportCellFirestore(
   try {
     if (existsOnServer) {
       await raceTimeout(
-        updateDoc(reportRef, {
+        fsUpdateDoc("weekly_partner_reports", reportDocId, {
           partner_id: resolvedPartnerId,
           hybrid_id: resolvedHybridId,
           employee_id: resolvedEmployeeId ?? rawExisting?.employee_id ?? null,
@@ -5922,7 +6016,7 @@ export async function saveWeeklyPartnerReportCellFirestore(
         updatedAt: serverTimestamp(),
       };
       await raceTimeout(
-        setDoc(reportRef, createPayload),
+        fsSetDoc("weekly_partner_reports", reportDocId, createPayload),
         12000,
         "Timeout saat menyimpan laporan mingguan.",
       );
@@ -6033,22 +6127,27 @@ export async function reconcileMonthEndPartnerHybridFirestore(
   const reportRef = doc(db, "weekly_partner_reports", reportDocId);
   let existsOnServer = Boolean(weeklyDoc);
   if (!existsOnServer) {
-    try {
-      const localDoc = await readCachedDoc("weekly_partner_reports", reportDocId);
-      if (localDoc) {
-        existsOnServer = true;
-      } else {
-        const snap = await getDocFromCache(reportRef);
-        existsOnServer = snap.exists();
-      }
-    } catch {
-      if (!isFirestoreQuotaCooldownActive()) {
-        try {
-          const live = await getDoc(reportRef);
-          existsOnServer = live.exists();
-        } catch (err) {
-          if (isQuotaExceededError(err)) markFirestoreQuotaExceeded();
-          existsOnServer = false;
+    if (isLocalDbOnlyMode()) {
+      const localDoc = await fetchLocalDbDoc("weekly_partner_reports", reportDocId);
+      existsOnServer = Boolean(localDoc);
+    } else {
+      try {
+        const localDoc = await readCachedDoc("weekly_partner_reports", reportDocId);
+        if (localDoc) {
+          existsOnServer = true;
+        } else {
+          const snap = await getDocFromCache(reportRef);
+          existsOnServer = snap.exists();
+        }
+      } catch {
+        if (!isFirestoreQuotaCooldownActive()) {
+          try {
+            const live = await getDoc(reportRef);
+            existsOnServer = live.exists();
+          } catch (err) {
+            if (isQuotaExceededError(err)) markFirestoreQuotaExceeded();
+            existsOnServer = false;
+          }
         }
       }
     }
@@ -6080,36 +6179,60 @@ export async function reconcileMonthEndPartnerHybridFirestore(
     }
   });
 
-  const batch = writeBatch(db);
-  if (existsOnServer) {
-    batch.update(reportRef, {
-      partner_id: partnerId,
-      hybrid_id: hybridId,
-      employee_id: weeklyDoc?.employee_id ?? null,
-      crop_year: cropYear,
-      [params.monthKey]: firestoreMonthPayload,
-      updatedAt: serverTimestamp(),
-    });
-  } else {
-    batch.set(reportRef, {
-      doc_id: reportDocId,
-      partner_id: partnerId,
-      hybrid_id: hybridId,
-      employee_id: null,
-      crop_year: cropYear,
-      [params.monthKey]: firestoreMonthPayload,
-      ownerUid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
   try {
-    await raceTimeout(
-      batch.commit(),
-      12000,
-      "Timeout saat melakukan closing & rekonsiliasi akhir bulan.",
-    );
+    if (isLocalDbOnlyMode()) {
+      if (existsOnServer) {
+        await fsUpdateDoc("weekly_partner_reports", reportDocId, {
+          partner_id: partnerId,
+          hybrid_id: hybridId,
+          employee_id: weeklyDoc?.employee_id ?? null,
+          crop_year: cropYear,
+          [params.monthKey]: firestoreMonthPayload,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await fsSetDoc("weekly_partner_reports", reportDocId, {
+          doc_id: reportDocId,
+          partner_id: partnerId,
+          hybrid_id: hybridId,
+          employee_id: null,
+          crop_year: cropYear,
+          [params.monthKey]: firestoreMonthPayload,
+          ownerUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else {
+      const batch = writeBatch(db);
+      if (existsOnServer) {
+        batch.update(reportRef, {
+          partner_id: partnerId,
+          hybrid_id: hybridId,
+          employee_id: weeklyDoc?.employee_id ?? null,
+          crop_year: cropYear,
+          [params.monthKey]: firestoreMonthPayload,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(reportRef, {
+          doc_id: reportDocId,
+          partner_id: partnerId,
+          hybrid_id: hybridId,
+          employee_id: null,
+          crop_year: cropYear,
+          [params.monthKey]: firestoreMonthPayload,
+          ownerUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await raceTimeout(
+        batch.commit(),
+        12000,
+        "Timeout saat melakukan closing & rekonsiliasi akhir bulan.",
+      );
+    }
   } catch (err: any) {
     try {
       handleFirestoreError(
@@ -6311,23 +6434,42 @@ export async function recordUserLoginActivity(params: {
   writeLocalLoginLogsMap(localMap);
 
   if (withinCooldown) return;
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-  if (isFirestoreQuotaCooldownActive()) return;
+  if (!isLocalDbOnlyMode()) {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (isFirestoreQuotaCooldownActive()) return;
+  }
 
   const docRef = doc(db, "login_logs", docId);
   try {
     await raceTimeout(
-      updateDoc(docRef, {
-        user_key: cleanKey,
-        display_name: displayName,
-        position,
-        division_group: divisionGroup,
-        login_method: params.loginMethod,
-        login_count: increment(1),
-        last_login_at: serverTimestamp(),
-        last_active_at: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }),
+      isLocalDbOnlyMode()
+        ? fsUpdateDoc(
+            "login_logs",
+            docId,
+            {
+              user_key: cleanKey,
+              display_name: displayName,
+              position,
+              division_group: divisionGroup,
+              login_method: params.loginMethod,
+              login_count: increment(1),
+              last_login_at: serverTimestamp(),
+              last_active_at: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+            { strictUpdate: true },
+          )
+        : updateDoc(docRef, {
+            user_key: cleanKey,
+            display_name: displayName,
+            position,
+            division_group: divisionGroup,
+            login_method: params.loginMethod,
+            login_count: increment(1),
+            last_login_at: serverTimestamp(),
+            last_active_at: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
       5000,
       "Timeout update login log",
     );
@@ -6346,7 +6488,7 @@ export async function recordUserLoginActivity(params: {
       try {
         const ownerUid = toValidDocId(params.user?.uid || "public", "public");
         await raceTimeout(
-          setDoc(docRef, {
+          fsSetDoc("login_logs", docId, {
             doc_id: docId,
             user_key: cleanKey,
             display_name: displayName,
@@ -6410,15 +6552,22 @@ export async function touchUserLastActive(params: {
     return;
   }
 
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-  if (isFirestoreQuotaCooldownActive()) return;
+  if (!isLocalDbOnlyMode()) {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (isFirestoreQuotaCooldownActive()) return;
+  }
 
   try {
     await raceTimeout(
-      updateDoc(doc(db, "login_logs", docId), {
-        last_active_at: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }),
+      fsUpdateDoc(
+        "login_logs",
+        docId,
+        {
+          last_active_at: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { strictUpdate: true },
+      ),
       4500,
       "Timeout update last_active_at",
     );
@@ -6441,6 +6590,60 @@ export async function fetchLoginLogsFirestore(limitCount = 100): Promise<{
       String(a.last_active_at || a.last_login_at || ""),
     ),
   );
+
+  if (isLocalDbOnlyMode()) {
+    try {
+      const docs = await fetchLocalDbCollection<any>("login_logs");
+      const byId = new Map<string, LoginLogFsDoc>();
+      docs
+        .map((data) => {
+          const docId = String(data.doc_id || "");
+          const lastLoginIso = toIsoFromFsTs(data.last_login_at) || toIsoFromFsTs(data.updatedAt);
+          const lastActiveIso =
+            toIsoFromFsTs(data.last_active_at) || lastLoginIso || toIsoFromFsTs(data.updatedAt);
+          return {
+            doc_id: docId,
+            user_key: String(data.user_key || docId),
+            display_name: String(data.display_name || data.user_key || "-"),
+            position: String(data.position || "-"),
+            division_group: normalizeLoginDivision(data.division_group),
+            login_method: (data.login_method || "employee_selector") as LoginMethodType,
+            login_count: Number(data.login_count || 1),
+            last_login_at: lastLoginIso,
+            last_active_at: lastActiveIso,
+            created_at: toIsoFromFsTs(data.createdAt),
+            source: "firestore" as const,
+          };
+        })
+        .sort((a, b) =>
+          String(b.last_login_at || b.last_active_at || "").localeCompare(
+            String(a.last_login_at || a.last_active_at || ""),
+          ),
+        )
+        .slice(0, limitCount)
+        .forEach((row) => {
+          if (row.doc_id) byId.set(row.doc_id, row);
+        });
+
+      localList.forEach((loc) => {
+        if (!byId.has(loc.doc_id)) {
+          byId.set(loc.doc_id, {
+            ...loc,
+            last_active_at: loc.last_active_at || loc.last_login_at,
+          });
+        }
+      });
+
+      const sorted = Array.from(byId.values()).sort((a, b) =>
+        String(b.last_active_at || b.last_login_at || "").localeCompare(
+          String(a.last_active_at || a.last_login_at || ""),
+        ),
+      );
+      return { logs: sorted, rulesBlocked: false, fromLocalFallback: false };
+    } catch {
+      return { logs: localList, rulesBlocked: false, fromLocalFallback: true };
+    }
+  }
 
   if (
     (typeof navigator !== "undefined" && navigator.onLine === false) ||
@@ -6526,6 +6729,17 @@ export async function deleteLoginLogDocsFirestore(docIds: string[]): Promise<voi
     }
   } catch {
     // ignore storage error
+  }
+
+  if (isLocalDbOnlyMode()) {
+    await mutateLocalDb(
+      uniqueIds.map((id) => ({
+        type: "delete" as const,
+        colName: "login_logs",
+        docId: id,
+      })),
+    );
+    return;
   }
 
   for (let i = 0; i < uniqueIds.length; i += 400) {

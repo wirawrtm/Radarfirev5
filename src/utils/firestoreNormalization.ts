@@ -41,11 +41,8 @@ export interface WeeklyOpnameCell {
 }
 
 export interface MonthlyOpnameCell {
-  in: number;
-  idle: number;
-  pog: number;
+  stock: number;
   updated_by: OpnameUpdatedBy;
-  weeks?: Partial<Record<WeekKey, WeeklyOpnameCell>>;
 }
 
 export interface WeekRange {
@@ -899,7 +896,6 @@ export function buildNormalizedCollections(params: {
 
   const opnameDocs: OpnameLogFsDoc[] = [];
   invMap.forEach((inv, uqKey) => {
-    let prev: number | null = null;
     let firstIdx = -1;
     let lastIdx = -1;
 
@@ -910,31 +906,21 @@ export function buildNormalizedCollections(params: {
 
     FISCAL_MONTH_COLS.forEach(({ key, mIdx }) => {
       if (!inv._mHas[mIdx]) return;
-      const qty = Math.max(0, inv._mVals[mIdx] || 0);
+      const qty = Math.max(0, Number((inv._mVals[mIdx] || 0).toFixed(4)));
       if (firstIdx === -1) firstIdx = mIdx;
       lastIdx = mIdx;
 
-      const inKg = prev === null ? qty : qty > prev ? qty - prev : 0;
-      const pogKg = prev !== null && qty < prev ? prev - qty : 0;
-      const prevStockNum = prev ?? 0;
-      const idleKg = Number((prevStockNum - pogKg).toFixed(4));
-
       monthCells[key] = {
-        in: inKg,
-        idle: idleKg,
-        pog: pogKg,
+        stock: qty,
         updated_by: normalizeOpnameUpdatedBy(inv._mUpd[mIdx]),
       };
-      prev = qty;
     });
 
     if (firstIdx !== -1 && lastIdx !== -1) {
       inv.last_checker_id = inv._mCheckerId[lastIdx] || inv.last_checker_id;
     } else {
       monthCells.apr = {
-        in: inv.stock_qty_kg,
-        idle: 0,
-        pog: 0,
+        stock: Math.max(0, Number((inv.stock_qty_kg || 0).toFixed(4))),
         updated_by: "sales",
       };
     }
@@ -1123,11 +1109,33 @@ export function hydrateDashboardFromNormalized(data: NormalizedDataset): {
     let hasPositiveCell = false;
     let totalPog = 0;
     FISCAL_MONTH_COLS.forEach(({ key, mIdx }) => {
-      const cell = log[key];
-      const rawIdleVal = cell ? safeParseFloat(cell.idle) : 0;
+      const cell = log[key] as any;
       const val = cell ? computeCellEndingStock(cell, runningStock) : 0;
-      const inVal = cell ? safeParseFloat(cell.in) : 0;
-      const pogVal = cell ? safeParseFloat(cell.pog) : 0;
+      let inVal = 0;
+      let pogVal = 0;
+      let rawIdleVal = 0;
+      if (cell) {
+        const hasStockOnly =
+          typeof cell === "object" &&
+          "stock" in cell &&
+          cell.stock !== undefined &&
+          cell.stock !== null;
+        if (hasStockOnly) {
+          if (!hasAnyCell) {
+            inVal = val;
+            pogVal = 0;
+            rawIdleVal = 0;
+          } else {
+            inVal = val > runningStock ? Number((val - runningStock).toFixed(4)) : 0;
+            pogVal = val < runningStock ? Number((runningStock - val).toFixed(4)) : 0;
+            rawIdleVal = Number((runningStock - pogVal).toFixed(4));
+          }
+        } else {
+          inVal = safeParseFloat(cell.in);
+          pogVal = safeParseFloat(cell.pog);
+          rawIdleVal = safeParseFloat(cell.idle);
+        }
+      }
       row[key] = val;
       row[`in_${key}`] = inVal;
       row[`pog_${key}`] = pogVal;
@@ -1400,7 +1408,8 @@ export function getLatestPopulatedWeek(
 
 export function computeCellEndingStock(
   cell:
-    | Pick<MonthlyOpnameCell, "in" | "idle" | "pog">
+    | MonthlyOpnameCell
+    | { stock?: number; in?: number; idle?: number; pog?: number }
     | Pick<WeeklyOpnameCell, "in" | "idle" | "pog">
     | null
     | undefined,
@@ -1409,9 +1418,19 @@ export function computeCellEndingStock(
 ): number {
   const prev = Number.isFinite(Number(prevStock)) ? Math.max(0, Number(prevStock)) : 0;
   if (!cell) return prev;
-  const inKg = safeParseFloat(cell.in);
-  const idleKg = safeParseFloat(cell.idle);
-  const pogKg = safeParseFloat(cell.pog);
+  if (
+    !options?.isWeekly &&
+    "stock" in cell &&
+    cell.stock !== undefined &&
+    cell.stock !== null &&
+    Number.isFinite(Number(cell.stock))
+  ) {
+    return Math.max(0, Number(safeParseFloat(cell.stock).toFixed(4)));
+  }
+
+  const inKg = safeParseFloat((cell as any).in);
+  const idleKg = safeParseFloat((cell as any).idle);
+  const pogKg = safeParseFloat((cell as any).pog);
 
   // Within a month (W1 -> W2 -> W3 -> W4), previous week's new `in` flows into next week's
   // opening stock while `idle` only tracks remaining carryover from the previous month.
@@ -1425,12 +1444,25 @@ export function computeCellEndingStock(
     return Math.max(0, Number(idleKg.toFixed(4)));
   }
 
-  // Monthly rule: Real Stock = max(0, Stock In + Idle), where Idle = Carryover - POG (can be negative).
+  // Legacy monthly cell fallback: distinguish ending-style idle vs carryover-style idle (prev - pog)
   if (inKg === 0 && pogKg === 0) {
     return Math.max(0, Number(idleKg.toFixed(4)));
   }
-  if (idleKg !== 0) {
+  if (idleKg < 0) {
     return Math.max(0, Number((inKg + idleKg).toFixed(4)));
+  }
+  if (
+    inKg > 0 &&
+    Math.abs(idleKg - (prev - pogKg)) <= 0.001 &&
+    Math.abs(idleKg - (prev + inKg - pogKg)) > 0.001
+  ) {
+    return Math.max(0, Number((inKg + idleKg).toFixed(4)));
+  }
+  if (idleKg > 0) {
+    return Math.max(0, Number(idleKg.toFixed(4)));
+  }
+  if (prev === 0 && pogKg === 0) {
+    return Math.max(0, Number(inKg.toFixed(4)));
   }
   const excessPogFromIn = Math.max(0, Number((pogKg - prev).toFixed(4)));
   const remainingIn = Math.max(0, Number((inKg - excessPogFromIn).toFixed(4)));
@@ -1465,54 +1497,39 @@ export function recalculateWeeksIdle(
 export function rollupMonthCellFromWeeks(
   rawWeeks: Partial<Record<WeekKey, WeeklyOpnameCell>> | null | undefined,
   fallbackUpdatedBy: OpnameUpdatedBy = "sales",
-  prevMonthStock?: number,
+  prevMonthStock = 0,
 ): MonthlyOpnameCell | null {
   const weeks = sanitizeWeeksMap(rawWeeks);
   if (!weeks) return null;
 
-  let totalIn = 0;
-  let totalPog = 0;
+  let running = Number.isFinite(Number(prevMonthStock)) ? Math.max(0, Number(prevMonthStock)) : 0;
   let hasSales = false;
 
   WEEK_KEYS.forEach((wk) => {
     const c = weeks[wk];
     if (!c) return;
-    totalIn += c.in;
-    totalPog += c.pog;
+    running = computeCellEndingStock(c, running, { isWeekly: true });
     if (c.updated_by === "sales") hasSales = true;
   });
 
-  const latest = getLatestPopulatedWeek(weeks);
-  const idleVal =
-    prevMonthStock !== undefined && Number.isFinite(Number(prevMonthStock))
-      ? Number((Math.max(0, Number(prevMonthStock)) - totalPog).toFixed(4))
-      : latest
-        ? latest.cell.idle
-        : 0;
-
   return {
-    in: Number(totalIn.toFixed(4)),
-    idle: Number(Math.max(-100000000, Math.min(100000000, idleVal)).toFixed(4)),
-    pog: Number(totalPog.toFixed(4)),
+    stock: Number(Math.max(0, Math.min(100000000, running)).toFixed(4)),
     updated_by: hasSales ? "sales" : normalizeOpnameUpdatedBy(fallbackUpdatedBy),
-    weeks,
   };
 }
 
-export function sanitizeMonthCell(rawCell: any): MonthlyOpnameCell | null {
+export function sanitizeMonthCell(rawCell: any, prevStock = 0): MonthlyOpnameCell | null {
   if (!rawCell || typeof rawCell !== "object") return null;
-  const weeks = sanitizeWeeksMap(rawCell.weeks);
-  const inVal = Number(rawCell.in);
-  const idleVal = Number(rawCell.idle);
-  const pogVal = Number(rawCell.pog);
+  const rawStock =
+    "stock" in rawCell && rawCell.stock !== undefined && rawCell.stock !== null
+      ? Number(rawCell.stock)
+      : computeCellEndingStock(rawCell, prevStock);
+  const clampedStock = Number.isFinite(rawStock)
+    ? Number(Math.max(0, Math.min(100000000, rawStock)).toFixed(4))
+    : 0;
   return {
-    in: Number.isFinite(inVal) && inVal > 0 ? Number(inVal.toFixed(4)) : 0,
-    idle: Number.isFinite(idleVal)
-      ? Number(Math.max(-100000000, Math.min(100000000, idleVal)).toFixed(4))
-      : 0,
-    pog: Number.isFinite(pogVal) && pogVal > 0 ? Number(pogVal.toFixed(4)) : 0,
+    stock: clampedStock,
     updated_by: normalizeOpnameUpdatedBy(rawCell.updated_by),
-    ...(weeks ? { weeks } : {}),
   };
 }
 
@@ -1623,25 +1640,8 @@ export function areStockItemsEquivalent(baseItem: any, candidateItem: any): bool
     const candHas = Boolean(candidateItem?.[`has_${mk}`]);
     if (baseHas !== candHas) return false;
 
-    if (
-      Math.abs(safeParseFloat(baseItem?.[mk]) - safeParseFloat(candidateItem?.[mk])) > 1e-4 ||
-      Math.abs(safeParseFloat(baseItem?.[`in_${mk}`]) - safeParseFloat(candidateItem?.[`in_${mk}`])) > 1e-4 ||
-      Math.abs(safeParseFloat(baseItem?.[`pog_${mk}`]) - safeParseFloat(candidateItem?.[`pog_${mk}`])) > 1e-4
-    ) {
+    if (Math.abs(safeParseFloat(baseItem?.[mk]) - safeParseFloat(candidateItem?.[mk])) > 1e-4) {
       return false;
-    }
-
-    const baseWeeks = sanitizeWeeksMap(baseItem?.[`weeks_${mk}`]);
-    const candWeeks = sanitizeWeeksMap(candidateItem?.[`weeks_${mk}`]);
-    for (const wk of WEEK_KEYS) {
-      const bw = baseWeeks?.[wk];
-      const cw = candWeeks?.[wk];
-      if (Boolean(bw) !== Boolean(cw)) return false;
-      if (bw && cw) {
-        if (Math.abs(bw.in - cw.in) > 1e-4 || Math.abs(bw.pog - cw.pog) > 1e-4) {
-          return false;
-        }
-      }
     }
   }
 

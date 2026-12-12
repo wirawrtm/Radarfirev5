@@ -61,36 +61,13 @@ service cloud.firestore {
       return val is string && val in ['Field Corn', 'Fresh Corn', 'Vegetables', 'All'];
     }
 
-    function isValidWeekCell(w) {
-      return w is map &&
-        w.keys().hasAll(['in', 'idle', 'pog', 'visit_date', 'updated_by']) &&
-        w.keys().hasOnly(['in', 'idle', 'pog', 'visit_date', 'updated_by']) &&
-        w['in'] is number && w['in'] >= 0 &&
-        w.idle is number && w.idle >= -100000000 && w.idle <= 100000000 &&
-        w.pog is number && w.pog >= 0 &&
-        w.visit_date is string &&
-        w.updated_by in ['admin', 'sales'];
-    }
-
-    function isValidWeeksMap(weeks) {
-      return weeks is map &&
-        weeks.keys().hasOnly(['w1', 'w2', 'w3', 'w4']) &&
-        (!('w1' in weeks) || isValidWeekCell(weeks.w1)) &&
-        (!('w2' in weeks) || isValidWeekCell(weeks.w2)) &&
-        (!('w3' in weeks) || isValidWeekCell(weeks.w3)) &&
-        (!('w4' in weeks) || isValidWeekCell(weeks.w4));
-    }
-
     function isValidMonthCell(cell) {
       return cell == null || (
         cell is map &&
-        cell.keys().hasAll(['in', 'idle', 'pog', 'updated_by']) &&
-        cell.keys().hasOnly(['in', 'idle', 'pog', 'updated_by', 'weeks']) &&
-        cell['in'] is number && cell['in'] >= 0 &&
-        cell.idle is number && cell.idle >= -100000000 && cell.idle <= 100000000 &&
-        cell.pog is number && cell.pog >= 0 &&
-        cell.updated_by in ['admin', 'sales'] &&
-        (!('weeks' in cell) || isValidWeeksMap(cell.weeks))
+        cell.keys().hasAll(['stock', 'updated_by']) &&
+        cell.keys().hasOnly(['stock', 'updated_by']) &&
+        cell.stock is number && cell.stock >= 0 && cell.stock <= 100000000 &&
+        cell.updated_by is string && cell.updated_by in ['admin', 'sales']
       );
     }
 

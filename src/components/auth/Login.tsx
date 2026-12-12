@@ -56,7 +56,7 @@ export const Login: React.FC<LoginProps> = ({
             <div className="mb-3 flex items-center justify-center">
               <AdvantaLogo className="h-20 w-auto object-contain" />
             </div>
-            <h1 className="text-3xl font-extrabold tracking-tight bg-gradient-to-r from-[#154be2] to-cyan-500 bg-clip-text text-transparent">
+            <h1 className="font-display text-3xl font-extrabold tracking-tight bg-gradient-to-r from-[#154be2] to-cyan-500 bg-clip-text text-transparent">
               RADAR
             </h1>
             <p className="text-[#434655] text-sm mt-1 font-medium tracking-wide">

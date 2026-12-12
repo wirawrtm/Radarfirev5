@@ -15,6 +15,7 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import firebaseConfig from "./firebaseConfig";
+import { isLocalDbOnlyMode } from "./localMode";
 
 const app = initializeApp(firebaseConfig);
 const customDatabaseId =
@@ -233,6 +234,9 @@ async function probeFirestoreRestReachable(): Promise<boolean> {
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (isLocalDbOnlyMode()) {
+    return true;
+  }
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return false;
   }
@@ -270,6 +274,16 @@ export async function testConnection(): Promise<boolean> {
 }
 
 export async function signInWithGooglePopup(): Promise<User> {
+  if (isLocalDbOnlyMode()) {
+    return {
+      uid: "local-admin",
+      email: BOOTSTRAPPED_ADMIN_EMAIL,
+      emailVerified: true,
+      displayName: "Local Admin",
+      isAnonymous: false,
+      providerData: [],
+    } as unknown as User;
+  }
   const result = await signInWithPopup(auth, googleProvider);
   const user = result.user;
   if (!user.emailVerified || !isBootstrappedAdminEmail(user.email)) {
@@ -282,5 +296,6 @@ export async function signInWithGooglePopup(): Promise<User> {
 }
 
 export async function signOutFirebase(): Promise<void> {
+  if (isLocalDbOnlyMode()) return;
   await signOut(auth);
 }

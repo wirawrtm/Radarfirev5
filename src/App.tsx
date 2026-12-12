@@ -593,7 +593,7 @@ export default function App() {
             <AdvantaLogo className="size-6 text-white" />
           </div>
           <span
-            className={`font-bold text-lg hidden tracking-tight text-[#154be2] ${
+            className={`font-display font-extrabold text-lg hidden tracking-tight text-[#154be2] ${
               isSidebarExpanded ? "lg:block" : ""
             }`}
           >

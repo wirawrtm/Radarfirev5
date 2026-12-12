@@ -621,7 +621,7 @@ export default function OverviewTab({
           <p className="text-[10px] md:text-[11px] font-extrabold text-[#5c648e] uppercase tracking-wider leading-none mb-1">
             OPENING INV
           </p>
-          <div className="mt-2 font-sans font-bold text-amber-600">
+          <div className="mt-2 font-display tabular-nums font-bold text-amber-600">
             <span className="text-2xl md:text-3xl font-extrabold tracking-tight">
               {
                 formatOverviewVal(
@@ -651,7 +651,7 @@ export default function OverviewTab({
           <p className="text-[10px] md:text-[11px] font-extrabold text-[#5c648e] uppercase tracking-wider leading-none mb-1">
             ENDING INV
           </p>
-          <div className="mt-2 font-sans font-bold text-purple-600">
+          <div className="mt-2 font-display tabular-nums font-bold text-purple-600">
             <span className="text-2xl md:text-3xl font-extrabold tracking-tight">
               {
                 formatOverviewVal(
@@ -681,7 +681,7 @@ export default function OverviewTab({
           <p className="text-[10px] md:text-[11px] font-extrabold text-[#5c648e] uppercase tracking-wider leading-none mb-1">
             STOCK IN
           </p>
-          <div className="mt-2 text-green-600 font-sans font-bold">
+          <div className="mt-2 text-green-600 font-display tabular-nums font-bold">
             <span className="text-2xl md:text-3xl font-extrabold tracking-tight">
               {
                 formatOverviewVal(overviewStats.totalSellIn, overviewUseMt)
@@ -709,7 +709,7 @@ export default function OverviewTab({
             IDLE STOCK
           </p>
           <div
-            className={`mt-2 font-sans font-bold ${
+            className={`mt-2 font-display tabular-nums font-bold ${
               overviewStats.totalIdleStock < 0 ? "text-rose-600" : "text-indigo-600"
             }`}
           >
@@ -742,7 +742,7 @@ export default function OverviewTab({
           <p className="text-[10px] md:text-[11px] font-extrabold text-[#5c648e] uppercase tracking-wider leading-none mb-1">
             POG
           </p>
-          <div className="mt-2 text-blue-600 font-sans font-bold">
+          <div className="mt-2 text-blue-600 font-display tabular-nums font-bold">
             <span className="text-2xl md:text-3xl font-extrabold tracking-tight">
               {
                 formatOverviewVal(overviewStats.totalPog, overviewUseMt)
@@ -1161,7 +1161,7 @@ export default function OverviewTab({
             </ResponsiveContainer>
 
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none mt-1">
-              <span className="text-2xl font-black text-[#181a2c] tracking-tight">
+              <span className="font-display tabular-nums text-2xl font-black text-[#181a2c] tracking-tight">
                 {overviewStats.totalKiosks}
               </span>
               <span className="text-[8px] text-[#8E94B7] font-bold uppercase tracking-wider text-center">

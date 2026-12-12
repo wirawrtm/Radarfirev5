@@ -249,11 +249,11 @@ export const EditModal: React.FC<EditModalProps> = ({
             )}
           </div>
 
-          <div className="p-3.5 rounded-2xl border bg-[#f4f2ff] border-[#dce2ff] space-y-2.5">
+          <div className="p-3.5 rounded-2xl border bg-[#f4f2ff] border-[#dce2ff]">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <span className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider block">
-                  Kalkulasi Otomatis ({targetMonthKey.toUpperCase()})
+                  Stock Total ({targetMonthKey.toUpperCase()})
                 </span>
                 <span className="text-[10px] font-medium text-[#635b6e] block mt-0.5">
                   {isEmptyInput
@@ -261,42 +261,13 @@ export const EditModal: React.FC<EditModalProps> = ({
                     : diffFromOpening > 0
                       ? `Bertambah +${stockInNum} Kg dari awal ${monthOpeningStock} Kg`
                       : diffFromOpening < 0
-                        ? `Berkurang ${stockOutNum} Kg (POG) dari awal ${monthOpeningStock} Kg`
+                        ? `Berkurang ${stockOutNum} Kg dari awal ${monthOpeningStock} Kg`
                         : `Tetap (${monthOpeningStock} Kg)`}
                 </span>
               </div>
               <span className="text-base font-extrabold text-primary shrink-0 font-mono tabular-nums">
                 {isEmptyInput ? "—" : `${calculatedTotalStock} Kg`}
               </span>
-            </div>
-
-            <div className="h-px bg-[#dce2ff]" />
-
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="bg-white/80 rounded-xl px-2 py-1.5 border border-[#e6e7f7]">
-                <span className="block text-[9px] font-bold text-[#8E94B7] uppercase">
-                  Stock In
-                </span>
-                <span className="text-xs font-extrabold font-mono tabular-nums text-[#154be2]">
-                  {isEmptyInput ? "—" : `+${stockInNum}`}
-                </span>
-              </div>
-              <div className="bg-white/80 rounded-xl px-2 py-1.5 border border-[#e6e7f7]">
-                <span className="block text-[9px] font-bold text-[#8E94B7] uppercase">
-                  POG / Out
-                </span>
-                <span className="text-xs font-extrabold font-mono tabular-nums text-emerald-700">
-                  {isEmptyInput ? "—" : `${stockOutNum}`}
-                </span>
-              </div>
-              <div className="bg-white/80 rounded-xl px-2 py-1.5 border border-[#e6e7f7]">
-                <span className="block text-[9px] font-bold text-[#8E94B7] uppercase">
-                  Idle
-                </span>
-                <span className="text-xs font-extrabold font-mono tabular-nums text-amber-700">
-                  {isEmptyInput ? "—" : `${calculatedIdle}`}
-                </span>
-              </div>
             </div>
           </div>
         </div>

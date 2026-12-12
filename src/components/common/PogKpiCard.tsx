@@ -243,7 +243,7 @@ export const PogKpiCard: React.FC<PogKpiCardProps> = ({
                 />
               </svg>
               <div className="absolute flex flex-col items-center justify-center">
-                <span className="text-lg sm:text-2xl md:text-3xl xl:text-4xl font-extrabold text-white tracking-tight leading-none">
+                <span className="font-display tabular-nums text-lg sm:text-2xl md:text-3xl xl:text-4xl font-extrabold text-white tracking-tight leading-none">
                   {activeVisitStats.percentage}%
                 </span>
                 <span className="text-[7px] sm:text-[8px] md:text-[9px] font-bold uppercase tracking-wider text-white/70 mt-0.5 sm:mt-1">
@@ -309,7 +309,7 @@ export const PogKpiCard: React.FC<PogKpiCardProps> = ({
                 ))}
               </svg>
               <div className="absolute flex flex-col items-center justify-center">
-                <span className="text-lg sm:text-2xl md:text-3xl xl:text-4xl font-extrabold text-white tracking-tight leading-none font-sans">
+                <span className="font-display tabular-nums text-lg sm:text-2xl md:text-3xl xl:text-4xl font-extrabold text-white tracking-tight leading-none">
                   {categoryDistributionStats.total}
                 </span>
                 <span className="text-[7px] sm:text-[8px] md:text-[9px] font-bold uppercase tracking-wider text-white/70 mt-0.5 sm:mt-1 font-mono">

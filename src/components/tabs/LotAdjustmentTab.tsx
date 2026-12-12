@@ -108,10 +108,8 @@ function extractOpnameStockInfo(opRow: any): {
     }
   });
   if (latestKey) {
-    const inKg = safeParseFloat(opRow?.[`in_${latestKey}`]);
-    const idleKg = safeParseFloat(opRow?.[`idle_raw_${latestKey}`]);
-    const totalStockKg = Math.max(0, Number((inKg + idleKg).toFixed(4)));
-    return { hasCell: true, totalStockKg, inKg, idleKg, monthLabel: latestLabel };
+    const totalStockKg = Math.max(0, Number(safeParseFloat(opRow?.[latestKey]).toFixed(4)));
+    return { hasCell: true, totalStockKg, inKg: totalStockKg, idleKg: 0, monthLabel: latestLabel };
   }
   const fallbackStock = Math.max(0, safeParseFloat(opRow?.stock));
   return {
@@ -544,7 +542,7 @@ const LotAdjustmentTab: React.FC<LotAdjustmentTabProps> = ({
           !enteredChannel || cleanForMatch(enteredChannel) === cleanForMatch(dbChannel);
 
         const infoParts = [
-          `Tersedia · In ${formatKgNumber(stockInfo.inKg)} + Idle ${formatKgNumber(stockInfo.idleKg)} = ${formatKgNumber(stockInfo.totalStockKg)} kg`,
+          `Tersedia · Stock Total ${formatKgNumber(stockInfo.totalStockKg)} kg`,
         ];
         if (resolvedEntered.matchedViaSku && resolvedEntered.hybridName) {
           infoParts.push(`Hybrid: ${resolvedEntered.hybridName}`);
