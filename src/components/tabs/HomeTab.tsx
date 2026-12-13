@@ -136,6 +136,7 @@ interface HomeTabProps {
     reportDoc: WeeklyPartnerReportFsDoc;
     reconciliation: PartnerHybridReconciliationResult;
   }>;
+  isFullscreen?: boolean;
 }
 
 type HomeInputMode = "weekly" | "closing";
@@ -275,6 +276,7 @@ export default function HomeTab({
   employeeDivisionGroup = "",
   onSaveWeeklyPartnerReport,
   onReconcileMonthEndPartnerHybrid,
+  isFullscreen = false,
 }: HomeTabProps) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -2577,7 +2579,7 @@ export default function HomeTab({
         </div>
       ) : (
         <>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 ml-1">
+          <div className="mb-3 flex items-center justify-between gap-2.5 ml-1">
             <h1 className="text-lg font-semibold text-[#181a2c] tracking-tight">
               {inputFocusDimension === "partner" ? (
                 <>
@@ -2589,10 +2591,13 @@ export default function HomeTab({
                 </>
               )}
             </h1>
+          </div>
+          {/* Single-row unified switchers: Channel / Hybrids + Weekly / LOT */}
+          <div className="grid grid-cols-2 gap-1.5 sm:gap-2.5 mb-3.5">
             <div
               role="group"
               aria-label="Mode tampilan input"
-              className="inline-flex items-center p-1 bg-white border border-[#e6e7f7] rounded-xl shadow-sm gap-1"
+              className="bg-white p-1 sm:p-1.5 rounded-xl sm:rounded-2xl border border-[#e6e7f7] shadow-sm grid grid-cols-2 gap-1"
             >
               <button
                 type="button"
@@ -2601,14 +2606,16 @@ export default function HomeTab({
                   setIsDropdownOpen(false);
                   setSearchTerm("");
                 }}
-                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                className={`px-1 sm:px-2.5 py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer min-w-0 ${
                   inputFocusDimension === "partner"
                     ? "bg-primary text-white shadow-sm"
                     : "text-[#635b6e] hover:bg-[#f4f2ff]"
                 }`}
               >
-                <span className="material-symbols-outlined text-[14px]">storefront</span>
-                <span>Channel Partner</span>
+                <span className="material-symbols-outlined text-[12px] sm:text-[15px] shrink-0">
+                  storefront
+                </span>
+                <span className="whitespace-nowrap">Channel</span>
               </button>
               <button
                 type="button"
@@ -2617,17 +2624,79 @@ export default function HomeTab({
                   setIsDropdownOpen(false);
                   setSearchTerm("");
                 }}
-                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                className={`px-1 sm:px-2.5 py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer min-w-0 ${
                   inputFocusDimension === "hybrid"
                     ? "bg-primary text-white shadow-sm"
                     : "text-[#635b6e] hover:bg-[#f4f2ff]"
                 }`}
               >
-                <span className="material-symbols-outlined text-[14px]">eco</span>
-                <span>Hybrids</span>
+                <span className="material-symbols-outlined text-[12px] sm:text-[15px] shrink-0">
+                  eco
+                </span>
+                <span className="whitespace-nowrap">Hybrids</span>
+              </button>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Mode aktivitas mingguan dan LOT"
+              className="bg-white p-1 sm:p-1.5 rounded-xl sm:rounded-2xl border border-[#e6e7f7] shadow-sm grid grid-cols-2 gap-1"
+            >
+              <button
+                type="button"
+                onClick={() => setHomeInputMode("weekly")}
+                className={`px-1 sm:px-2.5 py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer min-w-0 ${
+                  homeInputMode === "weekly"
+                    ? "bg-primary text-white shadow-sm"
+                    : "text-[#635b6e] hover:bg-[#f4f2ff]"
+                }`}
+              >
+                <span className="material-symbols-outlined text-[12px] sm:text-[15px] shrink-0">
+                  date_range
+                </span>
+                <span className="whitespace-nowrap">Weekly</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHomeInputMode("closing")}
+                className={`px-1 sm:px-2.5 py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer min-w-0 ${
+                  homeInputMode === "closing"
+                    ? "bg-primary text-white shadow-sm"
+                    : "text-[#635b6e] hover:bg-[#f4f2ff]"
+                }`}
+              >
+                <span className="material-symbols-outlined text-[12px] sm:text-[15px] shrink-0">
+                  fact_check
+                </span>
+                <span className="whitespace-nowrap">LOT</span>
+                {mismatchCount > 0 && (
+                  <span
+                    className={`px-1 sm:px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-mono tabular-nums leading-none shrink-0 ${
+                      homeInputMode === "closing"
+                        ? "bg-rose-500 text-white"
+                        : "bg-rose-100 text-rose-700"
+                    }`}
+                  >
+                    {mismatchCount}
+                    <span className="hidden sm:inline"> Selisih</span>
+                  </span>
+                )}
+                {mismatchCount === 0 && readyToReconcileCount > 0 && (
+                  <span
+                    className={`px-1 sm:px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-mono tabular-nums leading-none shrink-0 ${
+                      homeInputMode === "closing"
+                        ? "bg-emerald-500 text-white"
+                        : "bg-emerald-100 text-emerald-700"
+                    }`}
+                  >
+                    {readyToReconcileCount}
+                    <span className="hidden sm:inline"> Siap</span>
+                  </span>
+                )}
               </button>
             </div>
           </div>
+
           <div className="relative mb-5" ref={dropdownRef}>
             <button
               onClick={() => setIsDropdownOpen(!isDropdownOpen)}
@@ -2703,56 +2772,6 @@ export default function HomeTab({
                 </div>
               </div>
             )}
-          </div>
-
-          {/* 2-Mode Switcher: Weekly (No Lot) vs Month-End Closing (Per Lot & Reconcile) */}
-          <div className="bg-white p-1.5 rounded-2xl border border-[#e6e7f7] shadow-sm grid grid-cols-2 gap-1.5 mb-6">
-            <button
-              type="button"
-              onClick={() => setHomeInputMode("weekly")}
-              className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                homeInputMode === "weekly"
-                  ? "bg-primary text-white shadow-sm"
-                  : "text-[#635b6e] hover:bg-[#f4f2ff]"
-              }`}
-            >
-              <span className="material-symbols-outlined text-[17px]">date_range</span>
-              <span className="truncate">Weekly Activity</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setHomeInputMode("closing")}
-              className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                homeInputMode === "closing"
-                  ? "bg-primary text-white shadow-sm"
-                  : "text-[#635b6e] hover:bg-[#f4f2ff]"
-              }`}
-            >
-              <span className="material-symbols-outlined text-[17px]">fact_check</span>
-              <span className="truncate">Input LOT</span>
-              {mismatchCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums ${
-                    homeInputMode === "closing"
-                      ? "bg-rose-500 text-white"
-                      : "bg-rose-100 text-rose-700"
-                  }`}
-                >
-                  {mismatchCount} Selisih
-                </span>
-              )}
-              {mismatchCount === 0 && readyToReconcileCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums ${
-                    homeInputMode === "closing"
-                      ? "bg-emerald-500 text-white"
-                      : "bg-emerald-100 text-emerald-700"
-                  }`}
-                >
-                  {readyToReconcileCount} Siap
-                </span>
-              )}
-            </button>
           </div>
 
           {homeInputMode === "weekly" ? (
@@ -2929,7 +2948,11 @@ export default function HomeTab({
               )}
 
               {/* Table of ALL Hybrids (partner mode) or ALL Channel Partners (hybrid mode) */}
-              <div className="bg-white rounded-[24px] border border-[#e6e7f7] shadow-[0_8px_28px_rgba(24,26,44,0.06)] overflow-hidden">
+              <div
+                className={`bg-white -mx-5 ${
+                  isFullscreen ? "lg:-mx-6" : "lg:-mx-8"
+                } rounded-[32px] border border-[#e6e7f7] shadow-[0_8px_28px_rgba(24,26,44,0.06)] overflow-hidden`}
+              >
                 {(activeColumnFilterCount > 0 ||
                   dirtyCropItems.length > 0 ||
                   weeklyFeedback) && (
@@ -3916,7 +3939,11 @@ export default function HomeTab({
               )}
             </div>
           ) : (
-            <div className="bg-white p-5 rounded-[24px] shadow-[0_12px_32px_rgba(21,75,226,0.12)] border border-[#edecff] mb-6 space-y-3.5">
+            <div
+              className={`bg-white p-4 sm:p-5 -mx-5 ${
+                isFullscreen ? "lg:-mx-6" : "lg:-mx-8"
+              } rounded-[32px] shadow-[0_12px_32px_rgba(21,75,226,0.12)] border border-[#edecff] mb-6 space-y-3.5`}
+            >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold text-[#181a2c]">

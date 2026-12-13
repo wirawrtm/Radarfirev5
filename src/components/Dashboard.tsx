@@ -7849,6 +7849,7 @@ const Dashboard = ({
             ).trim()}
             onSaveWeeklyPartnerReport={saveWeeklyPartnerReport}
             onReconcileMonthEndPartnerHybrid={reconcileMonthEndPartnerHybrid}
+            isFullscreen={isFullscreen}
           />
         )}
 
