@@ -2073,6 +2073,95 @@ export default function HomeTab({
     }
   };
 
+  const handleSaveAllTableWeekly = async (visibleItems: WeeklyMatrixRow[]) => {
+    if (!onSaveWeeklyPartnerReport) return;
+    if (dirtyCropItems.length > 0) {
+      await handleSaveAllDirtyWeekly();
+      return;
+    }
+    const itemsToSave = visibleItems.filter((item) => Boolean(item.partnerId));
+    if (itemsToSave.length === 0) {
+      setWeeklyFeedback({
+        type: "error",
+        text: "Tidak ada baris dengan Partner ID Firestore yang dapat disimpan.",
+      });
+      return;
+    }
+
+    const tasks: Array<{
+      item: WeeklyMatrixRow;
+      weekKey: WeekKey;
+      inKg: number;
+      pogKg: number;
+    }> = [];
+    for (const item of itemsToSave) {
+      const rowDrafts = weeklyDrafts[item.rowKey] || {};
+      const cell = item.weeklyMonth?.[activeInputWeekKey];
+      const draft = rowDrafts[activeInputWeekKey];
+      const rawIn = draft ? draft.inStr : cell ? String(cell.in ?? 0) : "";
+      const rawPog = draft ? draft.pogStr : cell ? String(cell.pog ?? 0) : "";
+      const inKg = rawIn === "" ? 0 : Number(rawIn);
+      const pogKg = rawPog === "" ? 0 : Number(rawPog);
+      if (!Number.isFinite(inKg) || inKg < 0 || !Number.isFinite(pogKg) || pogKg < 0) {
+        setWeeklyFeedback({
+          type: "error",
+          text: `Nilai In dan POG untuk ${item.label} (${activeInputWeekKey.toUpperCase()}) tidak boleh negatif.`,
+        });
+        return;
+      }
+      tasks.push({ item, weekKey: activeInputWeekKey, inKg, pogKg });
+    }
+
+    setIsSavingAllWeekly(true);
+    setWeeklyFeedback(null);
+    let savedCells = 0;
+    try {
+      const visitDate = selectedVisitDate || getTodayIsoLocal();
+      const savedRowKeys = new Set<string>();
+      for (const t of tasks) {
+        await onSaveWeeklyPartnerReport({
+          partnerId: t.item.partnerId,
+          partnerName: t.item.partnerName,
+          hybridId: t.item.hybridId || null,
+          hybridName: t.item.hybridName,
+          cropType: t.item.cropType,
+          employeeId: checkerEmployeeId || t.item.picEmployeeId || null,
+          checkerName,
+          monthKey: activeInputMonthKey,
+          weekKey: t.weekKey,
+          inKg: t.inKg,
+          pogKg: t.pogKg,
+          visitDate,
+          openingStock: t.item.openingKg,
+          cropYear,
+        });
+        savedRowKeys.add(t.item.rowKey);
+        savedCells += 1;
+      }
+      setWeeklyDrafts((prev) => {
+        const next = { ...prev };
+        savedRowKeys.forEach((k) => delete next[k]);
+        return next;
+      });
+      setWeeklyFeedback({
+        type: "success",
+        text: `Keseluruhan ${savedRowKeys.size} ${
+          inputFocusDimension === "partner" ? "hybrid" : "channel partner"
+        } (${activeInputWeekKey.toUpperCase()} · ${activeInputMonthKey.toUpperCase()}) berhasil disimpan.`,
+      });
+    } catch (err: any) {
+      setWeeklyFeedback({
+        type: "error",
+        text:
+          err?.diagnosticMessage ||
+          err?.message ||
+          `Terjadi kesalahan saat menyimpan (${savedCells} baris tersimpan sebelumnya).`,
+      });
+    } finally {
+      setIsSavingAllWeekly(false);
+    }
+  };
+
   const handleSaveCustomWeeklySubmit = async () => {
     if (!onSaveWeeklyPartnerReport) return;
     if (!selectedPartnerId) {
@@ -3518,23 +3607,55 @@ export default function HomeTab({
                                 </td>
 
                                 <td className="px-2.5 py-2 text-center whitespace-nowrap align-middle">
-                                  <button
-                                    type="button"
-                                    disabled={isSavingRow || !item.partnerId}
-                                    onClick={() => handleSaveSingleHybridWeekly(item)}
-                                    className={`h-8 px-2.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                                      dirty
-                                        ? "bg-primary text-white shadow-sm hover:bg-primary/90"
-                                        : wm
-                                          ? "bg-[#f4f2ff] text-primary border border-[#dce2ff] hover:bg-[#e7e4ff]"
-                                          : "bg-emerald-600 text-white hover:bg-emerald-700"
-                                    } disabled:opacity-50 disabled:cursor-not-allowed`}
-                                  >
-                                    <span className="material-symbols-outlined text-[13px]">
-                                      {isSavingRow ? "sync" : "save"}
+                                  {isSavingRow ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-[#eef2ff] text-primary border border-[#dce2ff]">
+                                      <span className="material-symbols-outlined text-[13px] animate-spin">
+                                        sync
+                                      </span>
+                                      Menyimpan...
                                     </span>
-                                    <span>{isSavingRow ? "..." : "Simpan"}</span>
-                                  </button>
+                                  ) : dirty ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                      Belum Disimpan
+                                    </span>
+                                  ) : wasJustSaved ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      Tersimpan ✓
+                                    </span>
+                                  ) : rec && effectiveRecStatus && effectiveRecStatus !== "unreported" ? (
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold border ${
+                                        effectiveRecStatus === "reconciled"
+                                          ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                                          : effectiveRecStatus === "mismatch"
+                                            ? "bg-rose-100 text-rose-800 border-rose-200"
+                                            : "bg-blue-100 text-blue-800 border-blue-200"
+                                      }`}
+                                    >
+                                      {effectiveRecStatus === "reconciled"
+                                        ? "Cocok"
+                                        : effectiveRecStatus === "mismatch"
+                                          ? `Selisih ${
+                                              Math.abs(rec.selisihLotKg) > 0.001 &&
+                                              rec.selisihLotKg > 0
+                                                ? "+"
+                                                : ""
+                                            }${fmtKg(
+                                              Math.abs(rec.selisihLotKg) <= 0.001
+                                                ? 0
+                                                : rec.selisihLotKg,
+                                            )} Kg`
+                                          : "Open"}
+                                    </span>
+                                  ) : wm ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      Sudah Diisi
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                                      Belum Diisi
+                                    </span>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -3590,8 +3711,42 @@ export default function HomeTab({
                                 <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#181a2c] border-r border-[#e6e7f7] whitespace-nowrap">
                                   {fmtKg(footerEndInv)} Kg
                                 </td>
-                                <td className="px-2.5 py-2.5 text-center text-[10px] text-[#8E94B7]">
-                                  —
+                                <td className="px-2.5 py-2 text-center whitespace-nowrap align-middle">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      isSavingAllWeekly ||
+                                      savingHybridKey !== null ||
+                                      (inputFocusDimension === "partner" && !selectedPartnerId) ||
+                                      filteredComputedRows.every((r) => !r.item.partnerId)
+                                    }
+                                    onClick={() =>
+                                      handleSaveAllTableWeekly(
+                                        filteredComputedRows.map((r) => r.item),
+                                      )
+                                    }
+                                    title={
+                                      dirtyCropItems.length > 0
+                                        ? `Simpan semua ${dirtyCropItems.length} perubahan`
+                                        : `Simpan keseluruhan ${filteredComputedRows.length} baris (${activeInputWeekKey.toUpperCase()})`
+                                    }
+                                    className={`h-8 px-2.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                      dirtyCropItems.length > 0
+                                        ? "bg-primary text-white shadow-sm hover:bg-primary/90"
+                                        : "bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
+                                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                                  >
+                                    <span className="material-symbols-outlined text-[13px]">
+                                      {isSavingAllWeekly ? "sync" : "done_all"}
+                                    </span>
+                                    <span>
+                                      {isSavingAllWeekly
+                                        ? "..."
+                                        : dirtyCropItems.length > 0
+                                          ? `Simpan (${dirtyCropItems.length})`
+                                          : "Simpan Semua"}
+                                    </span>
+                                  </button>
                                 </td>
                               </tr>
                               {rows}
