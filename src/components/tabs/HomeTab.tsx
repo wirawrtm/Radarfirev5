@@ -4011,7 +4011,20 @@ export default function HomeTab({
                       return (
                         <div
                           key={summary.hybridKey}
-                          className={`@container rounded-2xl border p-3.5 sm:p-4 space-y-3 ${
+                          onClick={(e) => {
+                            const target = e.target as HTMLElement | null;
+                            if (
+                              target?.closest(
+                                'button, a, input, select, textarea, label, [role="button"]',
+                              )
+                            ) {
+                              return;
+                            }
+                            handleToggleCardCollapse();
+                          }}
+                          className={`@container rounded-2xl border p-3.5 sm:p-4 transition-all duration-200 ${
+                            isCardCollapsed ? "cursor-pointer hover:shadow-sm" : ""
+                          } ${
                             rec.status === "mismatch"
                               ? "bg-rose-50/50 border-rose-200"
                               : rec.status === "reconciled"
@@ -4019,7 +4032,7 @@ export default function HomeTab({
                                 : "bg-[#fbfaff] border-[#e6e7f7]"
                           }`}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none">
                             <div className="min-w-0 flex-1">
                               <span className="text-xs font-bold text-[#181a2c]">
                                 {summary.hybridName}
@@ -4055,7 +4068,10 @@ export default function HomeTab({
                               </span>
                               <button
                                 type="button"
-                                onClick={handleToggleCardCollapse}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleCardCollapse();
+                                }}
                                 aria-expanded={!isCardCollapsed}
                                 aria-label={
                                   isCardCollapsed
@@ -4066,7 +4082,7 @@ export default function HomeTab({
                                 className="size-7 rounded-lg bg-white border border-[#dce2ff] hover:bg-[#f4f2ff] text-[#434655] flex items-center justify-center transition-colors cursor-pointer shrink-0"
                               >
                                 <span
-                                  className={`material-symbols-outlined text-[18px] leading-none transition-transform duration-200 ${
+                                  className={`material-symbols-outlined text-[18px] leading-none transition-transform duration-300 ${
                                     isCardCollapsed ? "" : "rotate-180"
                                   }`}
                                 >
@@ -4076,8 +4092,16 @@ export default function HomeTab({
                             </div>
                           </div>
 
-                          {!isCardCollapsed && (
-                            <>
+                          <div
+                            className={`grid -mx-1 transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                              isCardCollapsed
+                                ? "grid-rows-[0fr] opacity-0 invisible pointer-events-none"
+                                : "grid-rows-[1fr] opacity-100 visible"
+                            }`}
+                            aria-hidden={isCardCollapsed}
+                          >
+                            <div className="overflow-hidden min-h-0">
+                              <div className="pt-3 px-1 pb-0.5 space-y-3">
                               <div className="bg-white rounded-xl p-3 border border-[#eceefe] text-xs flex flex-col divide-y divide-[#f2f3fc] @[460px]:grid @[460px]:grid-cols-3 @[460px]:gap-3 @[460px]:divide-y-0">
                             <div className="flex items-center justify-between gap-2 pb-2 @[460px]:block @[460px]:pb-0">
                               <span className="text-[10px] font-bold text-[#8E94B7] uppercase whitespace-nowrap">
@@ -4238,13 +4262,13 @@ export default function HomeTab({
                                                     item: primaryLot,
                                                   })
                                                 }
-                                                className="h-8 px-2.5 rounded-full bg-[#edecff] text-primary hover:bg-[#e6e6ff] transition-all flex items-center gap-1 border border-[#c4c5d8] shadow-sm text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                                className="size-8 rounded-full bg-[#edecff] text-primary hover:bg-[#e6e6ff] transition-all flex items-center justify-center border border-[#c4c5d8] shadow-sm cursor-pointer"
                                                 title="Edit Qty LOT"
+                                                aria-label="Edit Qty LOT"
                                               >
-                                                <span className="material-symbols-outlined text-[14px]">
+                                                <span className="material-symbols-outlined text-[16px]">
                                                   edit_square
                                                 </span>
-                                                <span>Edit Qty</span>
                                               </button>
                                               <button
                                                 type="button"
@@ -4255,13 +4279,13 @@ export default function HomeTab({
                                                     ch.partnerRowKey,
                                                   )
                                                 }
-                                                className="h-8 px-2.5 rounded-full bg-rose-50 text-rose-700 hover:bg-rose-100 transition-all flex items-center gap-1 border border-rose-200 shadow-sm text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                                className="size-8 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 transition-all flex items-center justify-center border border-rose-200 shadow-sm cursor-pointer"
                                                 title="Edit Weekly Activity"
+                                                aria-label="Edit Weekly Activity"
                                               >
-                                                <span className="material-symbols-outlined text-[14px]">
-                                                  edit
+                                                <span className="material-symbols-outlined text-[16px]">
+                                                  edit_calendar
                                                 </span>
-                                                <span>Edit Weekly</span>
                                               </button>
                                             </div>
                                           </div>
@@ -4650,8 +4674,9 @@ export default function HomeTab({
                               </button>
                             )}
                           </div>
-                            </>
-                          )}
+                              </div>
+                            </div>
+                          </div>
                         </div>
                       );
                     })}
