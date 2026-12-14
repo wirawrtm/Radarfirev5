@@ -831,13 +831,15 @@ export function WeeklyCommitmentInputView({
       )}
 
       {/* KPI Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-4 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-semibold text-[#646987]">Total Baris Komitmen</span>
-          <div className="text-2xl font-bold text-[#181a2c] font-mono tabular-nums">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3.5 sm:p-4 flex flex-col justify-between gap-1 sm:gap-1.5 min-w-0">
+          <span className="text-[11px] sm:text-xs font-semibold text-[#646987] truncate">
+            Total Baris Komitmen
+          </span>
+          <div className="text-lg sm:text-2xl font-bold text-[#181a2c] font-mono tabular-nums leading-tight truncate">
             {summaryStats.rowCount.toLocaleString("id-ID")}
           </div>
-          <p className="text-[11px] text-[#646987] font-medium">
+          <p className="text-[10px] sm:text-[11px] text-[#646987] font-medium truncate">
             {monthFilter === "all"
               ? "Seluruh bulan fiskal"
               : `Bulan ${
@@ -847,32 +849,38 @@ export function WeeklyCommitmentInputView({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-4 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-semibold text-[#646987]">Target Komitmen (W1–W4)</span>
-          <div className="text-2xl font-bold text-[#154be2] font-mono tabular-nums">
+        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3.5 sm:p-4 flex flex-col justify-between gap-1 sm:gap-1.5 min-w-0">
+          <span className="text-[11px] sm:text-xs font-semibold text-[#646987] truncate">
+            Target Komitmen (W1–W4)
+          </span>
+          <div className="text-lg sm:text-2xl font-bold text-[#154be2] font-mono tabular-nums leading-tight truncate">
             {fmtCompactKgOrMt(summaryStats.totalCommitKg, localUseMt)}
           </div>
-          <p className="text-[11px] text-[#646987] font-medium tabular-nums">
-            W1–W4 gabungan dalam {unitLabel}
+          <p className="text-[10px] sm:text-[11px] text-[#646987] font-medium tabular-nums truncate">
+            W1–W4 dalam {unitLabel}
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-4 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-semibold text-[#646987]">Total Actual (W1–W4)</span>
-          <div className="text-2xl font-bold text-emerald-700 font-mono tabular-nums">
+        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3.5 sm:p-4 flex flex-col justify-between gap-1 sm:gap-1.5 min-w-0">
+          <span className="text-[11px] sm:text-xs font-semibold text-[#646987] truncate">
+            Total Actual (W1–W4)
+          </span>
+          <div className="text-lg sm:text-2xl font-bold text-emerald-700 font-mono tabular-nums leading-tight truncate">
             {fmtCompactKgOrMt(summaryStats.totalActualKg, localUseMt)}
           </div>
-          <p className="text-[11px] text-[#646987] font-medium tabular-nums">
+          <p className="text-[10px] sm:text-[11px] text-[#646987] font-medium tabular-nums truncate">
             Selisih: {summaryStats.gapKg >= 0 ? "+" : ""}
             {fmtCompactKgOrMt(summaryStats.gapKg, localUseMt)}
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-4 flex flex-col justify-between gap-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#646987]">Pencapaian Target</span>
+        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3.5 sm:p-4 flex flex-col justify-between gap-1 sm:gap-1.5 min-w-0">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-semibold text-[#646987] truncate">
+              Pencapaian Target
+            </span>
             <span
-              className={`font-mono tabular-nums text-xs font-bold ${
+              className={`font-mono tabular-nums text-[11px] sm:text-xs font-bold shrink-0 ${
                 summaryStats.pct >= 100
                   ? "text-emerald-700"
                   : summaryStats.pct >= 60
@@ -883,7 +891,7 @@ export function WeeklyCommitmentInputView({
               {summaryStats.pct}%
             </span>
           </div>
-          <div className="text-2xl font-bold text-[#181a2c] font-mono tabular-nums">
+          <div className="text-lg sm:text-2xl font-bold text-[#181a2c] font-mono tabular-nums leading-tight truncate">
             {summaryStats.pct}%
           </div>
           <div className="h-1.5 w-full bg-[#eef0fb] rounded-full overflow-hidden">
@@ -898,10 +906,10 @@ export function WeeklyCommitmentInputView({
       </div>
 
       {/* Filter & Action Toolbar */}
-      <div className="bg-white rounded-2xl border border-[#e6e7f7] p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 flex-1">
-            <div className="relative">
+      <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3 sm:p-4 space-y-2.5 sm:space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5 flex-1">
+            <div className="relative col-span-2 lg:col-span-1">
               <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[16px] text-[#8E94B7]">
                 search
               </span>
@@ -920,7 +928,7 @@ export function WeeklyCommitmentInputView({
               onChange={(e) =>
                 setMonthFilter(e.target.value === "all" ? "all" : (e.target.value as FiscalMonthKey))
               }
-              className="h-9 px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-semibold text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
+              className="w-full min-w-0 h-9 px-2.5 sm:px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-semibold text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer col-span-2 sm:col-span-1"
             >
               <option value="all">Semua Bulan Fiskal</option>
               {FISCAL_MONTH_COLS.map((m) => (
@@ -934,7 +942,7 @@ export function WeeklyCommitmentInputView({
               aria-label="Filter Area Komitmen"
               value={areaFilter}
               onChange={(e) => setAreaFilter(e.target.value)}
-              className="h-9 px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-semibold text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
+              className="w-full min-w-0 h-9 px-2.5 sm:px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-semibold text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
             >
               <option value="All">Semua Area</option>
               {areaOptions.map((a) => (
@@ -948,7 +956,7 @@ export function WeeklyCommitmentInputView({
               aria-label="Filter Crops Komitmen"
               value={filterBelowCrop}
               onChange={(e) => setFilterBelowCrop(e.target.value)}
-              className="h-9 px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-semibold text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
+              className="w-full min-w-0 h-9 px-2.5 sm:px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-semibold text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
             >
               <option value="All">Semua Crop</option>
               {CROP_OPTIONS.map((crop) => (
@@ -963,10 +971,10 @@ export function WeeklyCommitmentInputView({
             <button
               type="button"
               onClick={() => handleAddDraftRows(1)}
-              className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="h-9 px-3 sm:px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap flex-1 sm:flex-none cursor-pointer transition-colors"
             >
               <span className="material-symbols-outlined text-[16px]">add</span>
-              + Tambah Baris
+              <span>Tambah Baris</span>
             </button>
             <button
               type="button"
@@ -981,7 +989,7 @@ export function WeeklyCommitmentInputView({
                 setErrorMsg(null);
                 setPasteModalOpen(true);
               }}
-              className="h-9 px-3.5 rounded-xl bg-white border border-[#e2e8f0] hover:border-[#154be2] hover:text-[#154be2] text-[#181a2c] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="h-9 px-3 sm:px-3.5 rounded-xl bg-white border border-[#e2e8f0] hover:border-[#154be2] hover:text-[#154be2] text-[#181a2c] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap flex-1 sm:flex-none cursor-pointer transition-colors"
             >
               <span className="material-symbols-outlined text-[16px]">content_paste_go</span>
               Paste Excel
@@ -990,10 +998,11 @@ export function WeeklyCommitmentInputView({
               type="button"
               onClick={handleExportExcel}
               disabled={filteredRows.length === 0}
-              className="h-9 px-3.5 rounded-xl bg-[#154be2] hover:bg-[#154be2]/90 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-45"
+              className="h-9 px-3 sm:px-3.5 rounded-xl bg-[#154be2] hover:bg-[#154be2]/90 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-45"
             >
               <span className="material-symbols-outlined text-[16px]">download</span>
-              Export Excel
+              <span className="sm:hidden">Export</span>
+              <span className="hidden sm:inline">Export Excel</span>
             </button>
             <button
               type="button"
@@ -1122,27 +1131,472 @@ export function WeeklyCommitmentInputView({
 
       {/* Main Editable Commitment Table */}
       <div className="bg-white rounded-2xl border border-[#e6e7f7] overflow-clip">
-        <div className="px-5 py-3.5 border-b border-[#f0f1fa] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-[#f0f1fa] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-[#181a2c]">
               Daftar & Input Komitmen Mingguan (Satuan Kg)
             </h2>
-            <p className="text-xs text-[#646987] mt-0.5">
-              Anda bisa mengetik langsung atau menempel (Ctrl+V) baris dari Excel pada sel tabel · Duplikat Area + Hybrid + Bulan akan otomatis diperbarui
+            <p className="text-[11px] sm:text-xs text-[#646987] mt-0.5">
+              <span className="md:hidden">Tap Edit atau Tambah Baris untuk input angka per minggu</span>
+              <span className="hidden md:inline">
+                Anda bisa mengetik langsung atau menempel (Ctrl+V) baris dari Excel pada sel tabel · Duplikat Area + Hybrid + Bulan akan otomatis diperbarui
+              </span>
             </p>
           </div>
           {monthFilter !== "all" && filteredRows.length === 0 && commitmentsCol.length > 0 && (
             <button
               type="button"
               onClick={() => setMonthFilter("all")}
-              className="px-3 py-1.5 rounded-lg border border-[#e2e8f0] hover:border-[#154be2] text-xs font-semibold text-[#154be2] whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-[#e2e8f0] hover:border-[#154be2] text-xs font-semibold text-[#154be2] whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
             >
               Lihat Semua Bulan ({commitmentsCol.length})
             </button>
           )}
         </div>
 
-        <StickyHorizontalScroll>
+        {/* Mobile Card View (< md) */}
+        <div className="md:hidden divide-y divide-[#f0f1fa]">
+          {/* Mobile Draft Cards */}
+          {drafts.map((d, draftIdx) => {
+            const dCommit =
+              (Number(d.w1) || 0) +
+              (Number(d.w2) || 0) +
+              (Number(d.w3) || 0) +
+              (Number(d.w4) || 0);
+            const dActual =
+              (Number(d.actual_w1) || 0) +
+              (Number(d.actual_w2) || 0) +
+              (Number(d.actual_w3) || 0) +
+              (Number(d.actual_w4) || 0);
+            const dPct = dCommit > 0 ? Math.round((dActual / dCommit) * 100) : 0;
+
+            return (
+              <div
+                key={`mob-draft-${d._draftId}`}
+                className="p-3.5 bg-emerald-50/45 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide">
+                    Baris Baru #{draftIdx + 1}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicateDraft(d)}
+                      className="h-8 px-2.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-[11px] font-semibold cursor-pointer"
+                    >
+                      Copy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveDraft(d._draftId)}
+                      className="h-8 px-2.5 rounded-lg bg-rose-50 text-rose-600 text-[11px] font-bold cursor-pointer"
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    list="wk-cmt-areas"
+                    value={d.area}
+                    onChange={(e) => handleUpdateDraft(d._draftId, { area: e.target.value })}
+                    placeholder="Area*"
+                    className="h-9 w-full bg-white border border-emerald-300 focus:border-[#154be2] rounded-lg px-2.5 text-xs font-semibold text-[#181a2c] outline-none"
+                  />
+                  <select
+                    value={d.crop_type}
+                    onChange={(e) =>
+                      handleUpdateDraft(d._draftId, {
+                        crop_type: toStrictDivision(e.target.value),
+                      })
+                    }
+                    className="h-9 w-full bg-white border border-emerald-300 focus:border-[#154be2] rounded-lg px-2.5 text-xs font-semibold text-[#181a2c] outline-none"
+                  >
+                    <option value="Field Corn">Field Corn</option>
+                    <option value="Fresh Corn">Fresh Corn</option>
+                    <option value="Vegetables">Vegetables</option>
+                  </select>
+                  <input
+                    type="text"
+                    list="wk-cmt-hybrids"
+                    value={d.hybrid_name}
+                    onChange={(e) =>
+                      handleUpdateDraft(d._draftId, {
+                        hybrid_name: e.target.value.toUpperCase(),
+                      })
+                    }
+                    placeholder="Nama Hybrid*"
+                    className="h-9 w-full bg-white border border-emerald-300 focus:border-[#154be2] rounded-lg px-2.5 text-xs font-bold uppercase text-[#181a2c] outline-none"
+                  />
+                  <select
+                    value={d.month_key}
+                    onChange={(e) =>
+                      handleUpdateDraft(d._draftId, {
+                        month_key: e.target.value as FiscalMonthKey,
+                      })
+                    }
+                    className="h-9 w-full bg-white border border-emerald-300 focus:border-[#154be2] rounded-lg px-2.5 text-xs font-semibold text-[#181a2c] outline-none"
+                  >
+                    {FISCAL_MONTH_COLS.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {WEEK_FIELD_PAIRS.map((pair) => (
+                    <div
+                      key={`mob-draft-${d._draftId}-${pair.wk}`}
+                      className="bg-white rounded-xl border border-emerald-200 p-2 space-y-1.5"
+                    >
+                      <div className="text-[10px] font-bold text-[#646987] uppercase">
+                        {pair.label}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <span className="block text-[9px] font-semibold text-[#154be2]">
+                            Komit
+                          </span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={d[pair.commitField]}
+                            onChange={(e) =>
+                              handleUpdateDraft(d._draftId, {
+                                [pair.commitField]: e.target.value,
+                              } as Partial<DraftCommitmentRow>)
+                            }
+                            className="h-8 w-full bg-white border border-blue-300 rounded-lg px-1.5 text-xs font-mono tabular-nums font-bold text-right text-[#154be2] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[9px] font-semibold text-emerald-700">
+                            Actual
+                          </span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={d[pair.actualField]}
+                            onChange={(e) =>
+                              handleUpdateDraft(d._draftId, {
+                                [pair.actualField]: e.target.value,
+                              } as Partial<DraftCommitmentRow>)
+                            }
+                            className="h-8 w-full bg-white border border-emerald-400 rounded-lg px-1.5 text-xs font-mono tabular-nums font-bold text-right text-emerald-700 outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#434655]">
+                  <span>
+                    Total: <strong>{dActual.toLocaleString("id-ID")}</strong> /{" "}
+                    {dCommit.toLocaleString("id-ID")} Kg
+                  </span>
+                  <span className="font-bold text-[#154be2]">{dPct}%</span>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Mobile Existing & Inline Edit Cards */}
+          {filteredRows.map((row) => {
+            const editRow = editsById[row.doc_id];
+            const isChecked = selectedIds.includes(row.doc_id);
+
+            if (editRow) {
+              const eCommit =
+                (Number(editRow.w1) || 0) +
+                (Number(editRow.w2) || 0) +
+                (Number(editRow.w3) || 0) +
+                (Number(editRow.w4) || 0);
+              const eActual =
+                (Number(editRow.actual_w1) || 0) +
+                (Number(editRow.actual_w2) || 0) +
+                (Number(editRow.actual_w3) || 0) +
+                (Number(editRow.actual_w4) || 0);
+              const ePct = eCommit > 0 ? Math.round((eActual / eCommit) * 100) : 0;
+
+              return (
+                <div
+                  key={`mob-edit-${row.doc_id}`}
+                  className="p-3.5 bg-[#eef2ff]/60 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#154be2] uppercase">
+                      Edit Baris
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isSavingEdits}
+                        onClick={() => handleSaveEdits([row.doc_id])}
+                        className="h-8 px-3 rounded-lg bg-[#154be2] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Simpan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCancelEdit(row.doc_id)}
+                        className="h-8 px-2.5 rounded-lg bg-white border border-[#e2e8f0] text-[#434655] text-[11px] font-semibold cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      list="wk-cmt-areas"
+                      value={editRow.area}
+                      onChange={(e) =>
+                        handleUpdateEditField(row.doc_id, { area: e.target.value })
+                      }
+                      className="h-9 w-full bg-white border border-[#9db0f7] rounded-lg px-2.5 text-xs font-semibold text-[#181a2c] outline-none"
+                    />
+                    <select
+                      value={editRow.crop_type}
+                      onChange={(e) =>
+                        handleUpdateEditField(row.doc_id, {
+                          crop_type: toStrictDivision(e.target.value),
+                        })
+                      }
+                      className="h-9 w-full bg-white border border-[#9db0f7] rounded-lg px-2.5 text-xs font-semibold text-[#181a2c] outline-none"
+                    >
+                      <option value="Field Corn">Field Corn</option>
+                      <option value="Fresh Corn">Fresh Corn</option>
+                      <option value="Vegetables">Vegetables</option>
+                    </select>
+                    <input
+                      type="text"
+                      list="wk-cmt-hybrids"
+                      value={editRow.hybrid_name}
+                      onChange={(e) =>
+                        handleUpdateEditField(row.doc_id, {
+                          hybrid_name: e.target.value.toUpperCase(),
+                        })
+                      }
+                      className="h-9 w-full bg-white border border-[#9db0f7] rounded-lg px-2.5 text-xs font-bold uppercase text-[#181a2c] outline-none"
+                    />
+                    <select
+                      value={editRow.month_key}
+                      onChange={(e) =>
+                        handleUpdateEditField(row.doc_id, {
+                          month_key: e.target.value as FiscalMonthKey,
+                        })
+                      }
+                      className="h-9 w-full bg-white border border-[#9db0f7] rounded-lg px-2.5 text-xs font-semibold text-[#181a2c] outline-none"
+                    >
+                      {FISCAL_MONTH_COLS.map((m) => (
+                        <option key={m.key} value={m.key}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {WEEK_FIELD_PAIRS.map((pair) => (
+                      <div
+                        key={`mob-edit-${row.doc_id}-${pair.wk}`}
+                        className="bg-white rounded-xl border border-[#c7d4fb] p-2 space-y-1.5"
+                      >
+                        <div className="text-[10px] font-bold text-[#646987] uppercase">
+                          {pair.label}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div>
+                            <span className="block text-[9px] font-semibold text-[#154be2]">
+                              Komit
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={editRow[pair.commitField]}
+                              onChange={(e) =>
+                                handleUpdateEditField(row.doc_id, {
+                                  [pair.commitField]: e.target.value,
+                                } as Partial<EditCommitmentRow>)
+                              }
+                              className="h-8 w-full bg-white border border-[#9db0f7] rounded-lg px-1.5 text-xs font-mono tabular-nums font-bold text-right text-[#154be2] outline-none"
+                            />
+                          </div>
+                          <div>
+                            <span className="block text-[9px] font-semibold text-emerald-700">
+                              Actual
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={editRow[pair.actualField]}
+                              onChange={(e) =>
+                                handleUpdateEditField(row.doc_id, {
+                                  [pair.actualField]: e.target.value,
+                                } as Partial<EditCommitmentRow>)
+                              }
+                              className="h-8 w-full bg-white border border-emerald-400 rounded-lg px-1.5 text-xs font-mono tabular-nums font-bold text-right text-emerald-700 outline-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#434655]">
+                    <span>
+                      Total: <strong>{eActual.toLocaleString("id-ID")}</strong> /{" "}
+                      {eCommit.toLocaleString("id-ID")} Kg
+                    </span>
+                    <span className="font-bold text-[#154be2]">{ePct}%</span>
+                  </div>
+                </div>
+              );
+            }
+
+            const totCommit = row.w1 + row.w2 + row.w3 + row.w4;
+            const totActual = row.actual_w1 + row.actual_w2 + row.actual_w3 + row.actual_w4;
+            const achPct = totCommit > 0 ? Math.round((totActual / totCommit) * 100) : 0;
+            const monthLabel =
+              FISCAL_MONTH_COLS.find((m) => m.key === row.month_key)?.label ||
+              row.month_key.toUpperCase();
+            const mobWeeks = [
+              { wk: "W1", c: row.w1, a: row.actual_w1 },
+              { wk: "W2", c: row.w2, a: row.actual_w2 },
+              { wk: "W3", c: row.w3, a: row.actual_w3 },
+              { wk: "W4", c: row.w4, a: row.actual_w4 },
+            ];
+
+            return (
+              <div
+                key={`mob-row-${row.doc_id}`}
+                className={`p-3.5 space-y-2.5 ${isChecked ? "bg-[#eef2ff]/35" : "bg-white"}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => toggleSelectOne(row.doc_id)}
+                      aria-label={`Pilih ${row.hybrid_name}`}
+                      className="mt-0.5 size-4 cursor-pointer accent-[#154be2] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#181a2c] truncate">
+                        {row.hybrid_name}
+                      </div>
+                      <div className="text-[11px] text-[#646987] mt-0.5 truncate">
+                        {row.area} · {row.crop_type} · {monthLabel}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleStartEditRow(row)}
+                      className="h-8 px-2.5 rounded-lg border border-[#e2e8f0] text-[#154be2] text-[11px] font-semibold cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDeleteTarget({
+                          ids: [row.doc_id],
+                          labels: [
+                            `${row.area} · ${row.hybrid_name} (${row.month_key.toUpperCase()})`,
+                          ],
+                        })
+                      }
+                      className="h-8 px-2.5 rounded-lg bg-rose-50 text-rose-600 text-[11px] font-semibold cursor-pointer"
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5 bg-[#fbfaff] border border-[#eceefe] rounded-xl p-2 text-center font-mono tabular-nums">
+                  {mobWeeks.map((mw) => (
+                    <div key={`mob-row-${row.doc_id}-${mw.wk}`} className="min-w-0">
+                      <div className="text-[9.5px] font-sans font-bold text-[#8E94B7]">
+                        {mw.wk}
+                      </div>
+                      <div className="text-[10.5px] font-bold text-emerald-700 truncate">
+                        {formatOverviewVal(mw.a, localUseMt).valueStr}
+                      </div>
+                      <div className="text-[9px] text-[#646987] truncate">
+                        /{formatOverviewVal(mw.c, localUseMt).valueStr}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                  <span className="text-[#646987]">
+                    Actual / Komit:{" "}
+                    <strong className="text-[#181a2c]">
+                      {formatOverviewVal(totActual, localUseMt).valueStr}
+                    </strong>{" "}
+                    / {formatOverviewVal(totCommit, localUseMt).valueStr} {unitLabel}
+                  </span>
+                  <span
+                    className={`font-bold ${
+                      achPct >= 100
+                        ? "text-emerald-700"
+                        : achPct >= 60
+                          ? "text-[#154be2]"
+                          : "text-amber-700"
+                    }`}
+                  >
+                    {achPct}%
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+
+          {filteredRows.length === 0 && drafts.length === 0 && (
+            <div className="px-4 py-10 text-center space-y-2.5">
+              <p className="text-sm font-bold text-[#181a2c]">
+                Belum ada data komitmen{" "}
+                {monthFilter === "all" ? "" : `untuk bulan ${activeMonthLabel}`}
+              </p>
+              <p className="text-xs text-[#646987]">
+                Tambahkan baris komitmen mingguan (W1–W4) atau tempel data langsung dari Excel.
+              </p>
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleAddDraftRows(1)}
+                  className="h-9 px-4 rounded-xl bg-[#154be2] hover:bg-[#154be2]/90 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Input Komitmen Pertama
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPasteModalOpen(true)}
+                  className="h-9 px-4 rounded-xl border border-[#e2e8f0] bg-white text-[#181a2c] text-xs font-semibold cursor-pointer"
+                >
+                  Paste dari Excel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Table View (md+) */}
+        <StickyHorizontalScroll className="hidden md:block">
           <table className="w-full text-left border-collapse min-w-[1160px] text-xs">
             <thead>
               <tr className="bg-[#fbfaff] border-b border-[#f0f1fa] text-[11px] font-bold text-[#646987]">

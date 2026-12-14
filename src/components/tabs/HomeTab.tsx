@@ -2260,6 +2260,70 @@ export default function HomeTab({
     setClosingFeedback(null);
   };
 
+  const handleJumpToLotEdit = (item: WeeklyMatrixRow) => {
+    const targetHybridKey = cleanForMatch(item.hybridName);
+    const curFiscalIdxMeta = FISCAL_MONTH_COLS.findIndex(
+      (c) => c.key === activeInputMonthKey,
+    );
+    const lots = item.lotRows || [];
+    const changedLot = lots.find((lr: any) => {
+      const isDel =
+        String(lr?.condition || "").trim().toLowerCase() === "habis";
+      const currKg = isDel ? 0 : safeParseFloat(lr?.stock);
+      let prevKg = 0;
+      for (let i = curFiscalIdxMeta - 1; i >= 0; i--) {
+        const mk = FISCAL_MONTH_COLS[i].key;
+        if (lr?.[`has_${mk}`]) {
+          prevKg = safeParseFloat(lr[mk]);
+          break;
+        }
+      }
+      return Math.abs(currKg - prevKg) > 0.001;
+    });
+    const targetLot = changedLot || lots[0] || null;
+
+    setCollapsedClosingCardKeys((prev) => ({
+      ...prev,
+      [targetHybridKey]: false,
+    }));
+    setHomeInputMode("closing");
+    setWeeklyFeedback(null);
+    setClosingFeedback(null);
+
+    if (targetLot) {
+      setEditModal({
+        isOpen: true,
+        item: targetLot,
+      });
+    } else {
+      if (item.partnerName) {
+        setSelectedKiosk(item.partnerName);
+      }
+      setOpenAddLotCardKey(targetHybridKey);
+      const matchedMaterial = filteredMaterialsList.find(
+        (m) => cleanForMatch(m) === targetHybridKey,
+      );
+      if (matchedMaterial) {
+        setManualHybrid(matchedMaterial);
+        setManualHybridCustom("");
+      } else {
+        setManualHybrid("CUSTOM");
+        setManualHybridCustom(item.hybridName);
+      }
+      const cardCrop = toStrictDivision(item.cropType);
+      if (allowedCrops.includes(cardCrop)) {
+        setManualCrop(cardCrop);
+      }
+      window.setTimeout(() => {
+        inlineLotSectionRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+        inlineLotInputRef.current?.focus();
+      }, 80);
+    }
+  };
+
   const handleReconcileHybrid = async (summary: HybridSummaryRow) => {
     if (!onReconcileMonthEndPartnerHybrid) return;
     const resolvedHybridId =
@@ -3102,7 +3166,280 @@ export default function HomeTab({
                       ? `Belum ada daftar hybrid untuk komoditas ${effectiveWeeklyCrop} di katalog.`
                       : "Belum ada daftar channel partner untuk ditampilkan."}
                   </div>
-                ) : (
+                ) : (() => {
+                  let footerOpening = 0;
+                  let footerEndInv = 0;
+                  const footerWeekTotals: Record<WeekKey, { in: number; pog: number }> = {
+                    w1: { in: 0, pog: 0 },
+                    w2: { in: 0, pog: 0 },
+                    w3: { in: 0, pog: 0 },
+                    w4: { in: 0, pog: 0 },
+                  };
+
+                  const rows = filteredComputedRows.map((comp) => {
+                    const {
+                      item,
+                      dirty,
+                      totalMonthInKg,
+                      totalMonthPogKg,
+                      totalMonthStockKg,
+                      weekCells,
+                    } = comp;
+                    const wm = item.weeklyMonth;
+                    const isSavingRow =
+                      savingHybridKey === item.rowKey || (isSavingAllWeekly && dirty);
+                    const rec = item.reconciliation;
+                    const isHighlighted = highlightedHybridKey === item.rowKey;
+                    const wasJustSaved = rowSavedFlashKey === item.rowKey && !dirty;
+
+                    weekCells.forEach((wc) => {
+                      footerWeekTotals[wc.wk].in = Number(
+                        (footerWeekTotals[wc.wk].in + wc.inNum).toFixed(4),
+                      );
+                      footerWeekTotals[wc.wk].pog = Number(
+                        (footerWeekTotals[wc.wk].pog + wc.pogNum).toFixed(4),
+                      );
+                    });
+
+                    footerOpening = Number((footerOpening + item.openingKg).toFixed(4));
+                    footerEndInv = Number((footerEndInv + totalMonthStockKg).toFixed(4));
+
+                    const effectiveRecStatus =
+                      inputFocusDimension === "hybrid" &&
+                      selectedHybridMatched &&
+                      rec?.status === "mismatch"
+                        ? "open"
+                        : rec?.status;
+
+                    const rowBgClass = isHighlighted
+                      ? "bg-amber-50"
+                      : dirty
+                        ? "bg-[#f6f8ff]"
+                        : effectiveRecStatus === "mismatch"
+                          ? "bg-rose-50/50"
+                          : "bg-white hover:bg-[#fbfaff]";
+
+                    const stickyBgClass = isHighlighted
+                      ? "bg-amber-50"
+                      : dirty
+                        ? "bg-[#f6f8ff]"
+                        : effectiveRecStatus === "mismatch"
+                          ? "bg-rose-50"
+                          : "bg-white";
+
+                    return (
+                      <tr
+                        key={`${inputFocusDimension}-${item.cropType}-${item.rowKey}`}
+                        ref={(el) => {
+                          hybridCardRefs.current[item.rowKey] = el;
+                        }}
+                        className={`transition-colors ${rowBgClass}`}
+                      >
+                        <td
+                          className={`sticky left-0 z-10 px-2.5 py-2 border-r border-[#e6e7f7] align-middle w-[125px] min-w-[118px] max-w-[132px] ${stickyBgClass}`}
+                        >
+                          <div className="flex flex-col gap-0.5 max-w-[112px]">
+                            <span className="font-bold text-[11px] text-[#181a2c] leading-tight whitespace-normal break-words">
+                              {item.label}
+                            </span>
+                            <div className="flex items-center gap-1 flex-wrap">
+                              {dirty && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                  Belum Disimpan
+                                </span>
+                              )}
+                              {wasJustSaved && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                  Tersimpan ✓
+                                </span>
+                              )}
+                              {rec && effectiveRecStatus && effectiveRecStatus !== "unreported" && (
+                                <span
+                                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                                    effectiveRecStatus === "reconciled"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : effectiveRecStatus === "mismatch"
+                                        ? "bg-rose-100 text-rose-800"
+                                        : "bg-blue-100 text-blue-800"
+                                  }`}
+                                >
+                                  {effectiveRecStatus === "reconciled"
+                                    ? "Cocok"
+                                    : effectiveRecStatus === "mismatch"
+                                      ? `Selisih ${
+                                          Math.abs(rec.selisihLotKg) > 0.001 &&
+                                          rec.selisihLotKg > 0
+                                            ? "+"
+                                            : ""
+                                        }${fmtKg(
+                                          Math.abs(rec.selisihLotKg) <= 0.001
+                                            ? 0
+                                            : rec.selisihLotKg,
+                                        )} Kg`
+                                      : "Open"}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-xs text-[#434655] border-r border-[#e6e7f7] whitespace-nowrap align-middle">
+                          {fmtKg(item.openingKg)} Kg
+                        </td>
+
+                        {weekCells.map((wc) => {
+                          const isActiveWk = activeInputWeekKey === wc.wk;
+                          return (
+                            <React.Fragment key={`${item.rowKey}-${wc.wk}`}>
+                              <td
+                                className={`px-1 py-2 border-r border-[#eceefe] align-middle ${
+                                  isActiveWk ? "bg-[#eef2ff]/45" : ""
+                                }`}
+                              >
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  aria-label={`${item.label} ${wc.wk.toUpperCase()} In`}
+                                  value={wc.inStr}
+                                  onChange={(e) =>
+                                    handleUpdateWeeklyDraft(
+                                      item.rowKey,
+                                      wc.wk,
+                                      wc.savedCell,
+                                      "inStr",
+                                      e.target.value,
+                                    )
+                                  }
+                                  placeholder="0"
+                                  className={`w-[62px] h-8 px-1.5 text-right font-mono tabular-nums text-xs font-bold rounded-lg border outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                    wc.isInDirty
+                                      ? "bg-amber-50 border-amber-400 text-[#154be2]"
+                                      : "bg-white border-[#dce2ff] text-[#154be2] focus:border-primary"
+                                  }`}
+                                />
+                              </td>
+                              <td
+                                className={`px-1 py-2 border-r border-[#e6e7f7] align-middle ${
+                                  isActiveWk ? "bg-[#eef2ff]/45" : ""
+                                }`}
+                              >
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  aria-label={`${item.label} ${wc.wk.toUpperCase()} POG`}
+                                  value={wc.pogStr}
+                                  onChange={(e) =>
+                                    handleUpdateWeeklyDraft(
+                                      item.rowKey,
+                                      wc.wk,
+                                      wc.savedCell,
+                                      "pogStr",
+                                      e.target.value,
+                                    )
+                                  }
+                                  placeholder="0"
+                                  className={`w-[62px] h-8 px-1.5 text-right font-mono tabular-nums text-xs font-bold rounded-lg border outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                                    wc.isPogDirty
+                                      ? "bg-amber-50 border-amber-400 text-emerald-700"
+                                      : "bg-white border-emerald-200 text-emerald-700 focus:border-emerald-500"
+                                  }`}
+                                />
+                              </td>
+                            </React.Fragment>
+                          );
+                        })}
+
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums border-r border-[#e6e7f7] whitespace-nowrap align-middle">
+                          <div className="font-extrabold text-xs text-[#181a2c]">
+                            {fmtKg(totalMonthStockKg)} Kg
+                          </div>
+                          <div className="text-[9.5px] font-semibold mt-0.5">
+                            <span className="text-[#154be2]">+{fmtKg(totalMonthInKg)}</span>
+                            {" / "}
+                            <span className="text-emerald-700">-{fmtKg(totalMonthPogKg)}</span>
+                          </div>
+                        </td>
+
+                        <td className="px-2.5 py-2 text-center whitespace-nowrap align-middle">
+                          {isSavingRow ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-[#eef2ff] text-primary border border-[#dce2ff]">
+                              <span className="material-symbols-outlined text-[13px] animate-spin">
+                                sync
+                              </span>
+                              Menyimpan...
+                            </span>
+                          ) : dirty ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                              Belum Disimpan
+                            </span>
+                          ) : wasJustSaved ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              Tersimpan ✓
+                            </span>
+                          ) : rec && effectiveRecStatus && effectiveRecStatus !== "unreported" ? (
+                            <span
+                              role={effectiveRecStatus === "mismatch" ? "button" : undefined}
+                              tabIndex={effectiveRecStatus === "mismatch" ? 0 : undefined}
+                              onClick={
+                                effectiveRecStatus === "mismatch"
+                                  ? () => handleJumpToLotEdit(item)
+                                  : undefined
+                              }
+                              onKeyDown={
+                                effectiveRecStatus === "mismatch"
+                                  ? (e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        handleJumpToLotEdit(item);
+                                      }
+                                    }
+                                  : undefined
+                              }
+                              title={
+                                effectiveRecStatus === "mismatch"
+                                  ? "Buka halaman LOT & Edit Qty"
+                                  : undefined
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold border ${
+                                effectiveRecStatus === "reconciled"
+                                  ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                                  : effectiveRecStatus === "mismatch"
+                                    ? "bg-rose-100 text-rose-800 border-rose-200 hover:bg-rose-200 hover:border-rose-300 cursor-pointer transition-colors"
+                                    : "bg-blue-100 text-blue-800 border-blue-200"
+                              }`}
+                            >
+                              {effectiveRecStatus === "reconciled"
+                                ? "Cocok"
+                                : effectiveRecStatus === "mismatch"
+                                  ? `Selisih ${
+                                      Math.abs(rec.selisihLotKg) > 0.001 &&
+                                      rec.selisihLotKg > 0
+                                        ? "+"
+                                        : ""
+                                    }${fmtKg(
+                                      Math.abs(rec.selisihLotKg) <= 0.001
+                                        ? 0
+                                        : rec.selisihLotKg,
+                                    )} Kg`
+                                  : "Open"}
+                            </span>
+                          ) : wm ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Sudah Diisi
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                              Belum Diisi
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  });
+
+                  return (
                   <div className="overflow-x-auto max-h-[460px] overflow-y-auto custom-scrollbar">
                     <table className="w-full border-collapse text-left min-w-[960px]">
                       <thead className="sticky top-0 z-30">
@@ -3408,355 +3745,100 @@ export default function HomeTab({
                             );
                           })}
                         </tr>
+                        {filteredComputedRows.length > 0 && (
+                          <tr className="bg-[#eef2ff] border-b-2 border-[#dce2ff] font-bold text-xs">
+                            <td className="sticky left-0 z-20 bg-[#eef2ff] px-2.5 py-2 text-[#181a2c] border-r border-[#e6e7f7] w-[125px] min-w-[118px] max-w-[132px] whitespace-normal leading-tight">
+                              Total ({filteredComputedRows.length})
+                            </td>
+                            <td className="bg-[#eef2ff] px-3 py-2.5 text-right font-mono tabular-nums text-[#434655] border-r border-[#e6e7f7] whitespace-nowrap">
+                              {fmtKg(footerOpening)} Kg
+                            </td>
+                            {WEEK_KEYS.map((wk) => (
+                              <React.Fragment key={`total-${wk}`}>
+                                <td className="bg-[#eef2ff] px-2 py-2.5 text-right font-mono tabular-nums text-[#154be2] border-r border-[#eceefe] whitespace-nowrap">
+                                  +{fmtKg(footerWeekTotals[wk].in)}
+                                </td>
+                                <td className="bg-[#eef2ff] px-2 py-2.5 text-right font-mono tabular-nums text-emerald-700 border-r border-[#e6e7f7] whitespace-nowrap">
+                                  -{fmtKg(footerWeekTotals[wk].pog)}
+                                </td>
+                              </React.Fragment>
+                            ))}
+                            <td className="bg-[#eef2ff] px-3 py-2.5 text-right font-mono tabular-nums text-[#181a2c] border-r border-[#e6e7f7] whitespace-nowrap">
+                              {fmtKg(footerEndInv)} Kg
+                            </td>
+                            <td className="bg-[#eef2ff] px-2.5 py-2 text-center whitespace-nowrap align-middle">
+                              <button
+                                type="button"
+                                disabled={
+                                  isSavingAllWeekly ||
+                                  savingHybridKey !== null ||
+                                  (inputFocusDimension === "partner" && !selectedPartnerId) ||
+                                  filteredComputedRows.every((r) => !r.item.partnerId)
+                                }
+                                onClick={() =>
+                                  handleSaveAllTableWeekly(
+                                    filteredComputedRows.map((r) => r.item),
+                                  )
+                                }
+                                title={
+                                  dirtyCropItems.length > 0
+                                    ? `Simpan semua ${dirtyCropItems.length} perubahan`
+                                    : `Simpan keseluruhan ${filteredComputedRows.length} baris (${activeInputWeekKey.toUpperCase()})`
+                                }
+                                className={`h-8 px-2.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                  dirtyCropItems.length > 0
+                                    ? "bg-primary text-white shadow-sm hover:bg-primary/90"
+                                    : "bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
+                                } disabled:opacity-50 disabled:cursor-not-allowed`}
+                              >
+                                <span className="material-symbols-outlined text-[13px]">
+                                  {isSavingAllWeekly ? "sync" : "done_all"}
+                                </span>
+                                <span>
+                                  {isSavingAllWeekly
+                                    ? "..."
+                                    : dirtyCropItems.length > 0
+                                      ? `Simpan (${dirtyCropItems.length})`
+                                      : "Simpan Semua"}
+                                </span>
+                              </button>
+                            </td>
+                          </tr>
+                        )}
                       </thead>
                       <tbody className="divide-y divide-[#eceefe]">
-                        {(() => {
-                          let footerOpening = 0;
-                          let footerEndInv = 0;
-                          const footerWeekTotals: Record<WeekKey, { in: number; pog: number }> = {
-                            w1: { in: 0, pog: 0 },
-                            w2: { in: 0, pog: 0 },
-                            w3: { in: 0, pog: 0 },
-                            w4: { in: 0, pog: 0 },
-                          };
-
-                          const rows = filteredComputedRows.map((comp) => {
-                            const {
-                              item,
-                              dirty,
-                              totalMonthInKg,
-                              totalMonthPogKg,
-                              totalMonthStockKg,
-                              weekCells,
-                            } = comp;
-                            const wm = item.weeklyMonth;
-                            const isSavingRow =
-                              savingHybridKey === item.rowKey || (isSavingAllWeekly && dirty);
-                            const rec = item.reconciliation;
-                            const isHighlighted = highlightedHybridKey === item.rowKey;
-                            const wasJustSaved = rowSavedFlashKey === item.rowKey && !dirty;
-
-                            weekCells.forEach((wc) => {
-                              footerWeekTotals[wc.wk].in = Number(
-                                (footerWeekTotals[wc.wk].in + wc.inNum).toFixed(4),
-                              );
-                              footerWeekTotals[wc.wk].pog = Number(
-                                (footerWeekTotals[wc.wk].pog + wc.pogNum).toFixed(4),
-                              );
-                            });
-
-                            footerOpening = Number((footerOpening + item.openingKg).toFixed(4));
-                            footerEndInv = Number((footerEndInv + totalMonthStockKg).toFixed(4));
-
-                            const effectiveRecStatus =
-                              inputFocusDimension === "hybrid" &&
-                              selectedHybridMatched &&
-                              rec?.status === "mismatch"
-                                ? "open"
-                                : rec?.status;
-
-                            const rowBgClass = isHighlighted
-                              ? "bg-amber-50"
-                              : dirty
-                                ? "bg-[#f6f8ff]"
-                                : effectiveRecStatus === "mismatch"
-                                  ? "bg-rose-50/50"
-                                  : "bg-white hover:bg-[#fbfaff]";
-
-                            const stickyBgClass = isHighlighted
-                              ? "bg-amber-50"
-                              : dirty
-                                ? "bg-[#f6f8ff]"
-                                : effectiveRecStatus === "mismatch"
-                                  ? "bg-rose-50"
-                                  : "bg-white";
-
-                            return (
-                              <tr
-                                key={`${inputFocusDimension}-${item.cropType}-${item.rowKey}`}
-                                ref={(el) => {
-                                  hybridCardRefs.current[item.rowKey] = el;
-                                }}
-                                className={`transition-colors ${rowBgClass}`}
-                              >
-                                <td
-                                  className={`sticky left-0 z-10 px-2.5 py-2 border-r border-[#e6e7f7] align-middle w-[125px] min-w-[118px] max-w-[132px] ${stickyBgClass}`}
-                                >
-                                  <div className="flex flex-col gap-0.5 max-w-[112px]">
-                                    <span className="font-bold text-[11px] text-[#181a2c] leading-tight whitespace-normal break-words">
-                                      {item.label}
-                                    </span>
-                                    <div className="flex items-center gap-1 flex-wrap">
-                                      {dirty && (
-                                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                                          Belum Disimpan
-                                        </span>
-                                      )}
-                                      {wasJustSaved && (
-                                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                                          Tersimpan ✓
-                                        </span>
-                                      )}
-                                      {rec && effectiveRecStatus && effectiveRecStatus !== "unreported" && (
-                                        <span
-                                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                            effectiveRecStatus === "reconciled"
-                                              ? "bg-emerald-100 text-emerald-800"
-                                              : effectiveRecStatus === "mismatch"
-                                                ? "bg-rose-100 text-rose-800"
-                                                : "bg-blue-100 text-blue-800"
-                                          }`}
-                                        >
-                                          {effectiveRecStatus === "reconciled"
-                                            ? "Cocok"
-                                            : effectiveRecStatus === "mismatch"
-                                              ? `Selisih ${
-                                                  Math.abs(rec.selisihLotKg) > 0.001 &&
-                                                  rec.selisihLotKg > 0
-                                                    ? "+"
-                                                    : ""
-                                                }${fmtKg(
-                                                  Math.abs(rec.selisihLotKg) <= 0.001
-                                                    ? 0
-                                                    : rec.selisihLotKg,
-                                                )} Kg`
-                                              : "Open"}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                </td>
-
-                                <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-xs text-[#434655] border-r border-[#e6e7f7] whitespace-nowrap align-middle">
-                                  {fmtKg(item.openingKg)} Kg
-                                </td>
-
-                                {weekCells.map((wc) => {
-                                  const isActiveWk = activeInputWeekKey === wc.wk;
-                                  return (
-                                    <React.Fragment key={`${item.rowKey}-${wc.wk}`}>
-                                      <td
-                                        className={`px-1 py-2 border-r border-[#eceefe] align-middle ${
-                                          isActiveWk ? "bg-[#eef2ff]/45" : ""
-                                        }`}
-                                      >
-                                        <input
-                                          type="number"
-                                          min="0"
-                                          step="any"
-                                          aria-label={`${item.label} ${wc.wk.toUpperCase()} In`}
-                                          value={wc.inStr}
-                                          onChange={(e) =>
-                                            handleUpdateWeeklyDraft(
-                                              item.rowKey,
-                                              wc.wk,
-                                              wc.savedCell,
-                                              "inStr",
-                                              e.target.value,
-                                            )
-                                          }
-                                          placeholder="0"
-                                          className={`w-[62px] h-8 px-1.5 text-right font-mono tabular-nums text-xs font-bold rounded-lg border outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
-                                            wc.isInDirty
-                                              ? "bg-amber-50 border-amber-400 text-[#154be2]"
-                                              : "bg-white border-[#dce2ff] text-[#154be2] focus:border-primary"
-                                          }`}
-                                        />
-                                      </td>
-                                      <td
-                                        className={`px-1 py-2 border-r border-[#e6e7f7] align-middle ${
-                                          isActiveWk ? "bg-[#eef2ff]/45" : ""
-                                        }`}
-                                      >
-                                        <input
-                                          type="number"
-                                          min="0"
-                                          step="any"
-                                          aria-label={`${item.label} ${wc.wk.toUpperCase()} POG`}
-                                          value={wc.pogStr}
-                                          onChange={(e) =>
-                                            handleUpdateWeeklyDraft(
-                                              item.rowKey,
-                                              wc.wk,
-                                              wc.savedCell,
-                                              "pogStr",
-                                              e.target.value,
-                                            )
-                                          }
-                                          placeholder="0"
-                                          className={`w-[62px] h-8 px-1.5 text-right font-mono tabular-nums text-xs font-bold rounded-lg border outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
-                                            wc.isPogDirty
-                                              ? "bg-amber-50 border-amber-400 text-emerald-700"
-                                              : "bg-white border-emerald-200 text-emerald-700 focus:border-emerald-500"
-                                          }`}
-                                        />
-                                      </td>
-                                    </React.Fragment>
-                                  );
-                                })}
-
-                                <td className="px-3 py-2.5 text-right font-mono tabular-nums border-r border-[#e6e7f7] whitespace-nowrap align-middle">
-                                  <div className="font-extrabold text-xs text-[#181a2c]">
-                                    {fmtKg(totalMonthStockKg)} Kg
-                                  </div>
-                                  <div className="text-[9.5px] font-semibold mt-0.5">
-                                    <span className="text-[#154be2]">+{fmtKg(totalMonthInKg)}</span>
-                                    {" / "}
-                                    <span className="text-emerald-700">-{fmtKg(totalMonthPogKg)}</span>
-                                  </div>
-                                </td>
-
-                                <td className="px-2.5 py-2 text-center whitespace-nowrap align-middle">
-                                  {isSavingRow ? (
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-[#eef2ff] text-primary border border-[#dce2ff]">
-                                      <span className="material-symbols-outlined text-[13px] animate-spin">
-                                        sync
-                                      </span>
-                                      Menyimpan...
-                                    </span>
-                                  ) : dirty ? (
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                                      Belum Disimpan
-                                    </span>
-                                  ) : wasJustSaved ? (
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                      Tersimpan ✓
-                                    </span>
-                                  ) : rec && effectiveRecStatus && effectiveRecStatus !== "unreported" ? (
-                                    <span
-                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold border ${
-                                        effectiveRecStatus === "reconciled"
-                                          ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-                                          : effectiveRecStatus === "mismatch"
-                                            ? "bg-rose-100 text-rose-800 border-rose-200"
-                                            : "bg-blue-100 text-blue-800 border-blue-200"
-                                      }`}
+                        {filteredComputedRows.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={13}
+                              className="px-6 py-8 text-center text-xs text-[#8E94B7]"
+                            >
+                              <div className="flex flex-col items-center gap-2">
+                                <span>
+                                  Tidak ada baris yang cocok dengan filter / pencarian saat ini.
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  {activeColumnFilterCount > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={handleResetAllColumnFilters}
+                                      className="px-3 py-1.5 rounded-lg bg-[#f4f2ff] text-primary font-bold text-[11px] hover:bg-[#e7e4ff] cursor-pointer"
                                     >
-                                      {effectiveRecStatus === "reconciled"
-                                        ? "Cocok"
-                                        : effectiveRecStatus === "mismatch"
-                                          ? `Selisih ${
-                                              Math.abs(rec.selisihLotKg) > 0.001 &&
-                                              rec.selisihLotKg > 0
-                                                ? "+"
-                                                : ""
-                                            }${fmtKg(
-                                              Math.abs(rec.selisihLotKg) <= 0.001
-                                                ? 0
-                                                : rec.selisihLotKg,
-                                            )} Kg`
-                                          : "Open"}
-                                    </span>
-                                  ) : wm ? (
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                      Sudah Diisi
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                                      Belum Diisi
-                                    </span>
+                                      Reset Semua Filter
+                                    </button>
                                   )}
-                                </td>
-                              </tr>
-                            );
-                          });
-
-                          if (filteredComputedRows.length === 0) {
-                            return (
-                              <tr>
-                                <td
-                                  colSpan={13}
-                                  className="px-6 py-8 text-center text-xs text-[#8E94B7]"
-                                >
-                                  <div className="flex flex-col items-center gap-2">
-                                    <span>
-                                      Tidak ada baris yang cocok dengan filter / pencarian saat ini.
-                                    </span>
-                                    <div className="flex items-center gap-2">
-                                      {activeColumnFilterCount > 0 && (
-                                        <button
-                                          type="button"
-                                          onClick={handleResetAllColumnFilters}
-                                          className="px-3 py-1.5 rounded-lg bg-[#f4f2ff] text-primary font-bold text-[11px] hover:bg-[#e7e4ff] cursor-pointer"
-                                        >
-                                          Reset Semua Filter
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          }
-
-                          return (
-                            <>
-                              <tr className="bg-[#eef2ff]/75 border-b-2 border-[#dce2ff] font-bold text-xs">
-                                <td className="sticky left-0 z-10 bg-[#eef2ff] px-2.5 py-2 text-[#181a2c] border-r border-[#e6e7f7] w-[125px] min-w-[118px] max-w-[132px] whitespace-normal leading-tight">
-                                  Total ({filteredComputedRows.length})
-                                </td>
-                                <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#434655] border-r border-[#e6e7f7] whitespace-nowrap">
-                                  {fmtKg(footerOpening)} Kg
-                                </td>
-                                {WEEK_KEYS.map((wk) => (
-                                  <React.Fragment key={`total-${wk}`}>
-                                    <td className="px-2 py-2.5 text-right font-mono tabular-nums text-[#154be2] border-r border-[#eceefe] whitespace-nowrap">
-                                      +{fmtKg(footerWeekTotals[wk].in)}
-                                    </td>
-                                    <td className="px-2 py-2.5 text-right font-mono tabular-nums text-emerald-700 border-r border-[#e6e7f7] whitespace-nowrap">
-                                      -{fmtKg(footerWeekTotals[wk].pog)}
-                                    </td>
-                                  </React.Fragment>
-                                ))}
-                                <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#181a2c] border-r border-[#e6e7f7] whitespace-nowrap">
-                                  {fmtKg(footerEndInv)} Kg
-                                </td>
-                                <td className="px-2.5 py-2 text-center whitespace-nowrap align-middle">
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      isSavingAllWeekly ||
-                                      savingHybridKey !== null ||
-                                      (inputFocusDimension === "partner" && !selectedPartnerId) ||
-                                      filteredComputedRows.every((r) => !r.item.partnerId)
-                                    }
-                                    onClick={() =>
-                                      handleSaveAllTableWeekly(
-                                        filteredComputedRows.map((r) => r.item),
-                                      )
-                                    }
-                                    title={
-                                      dirtyCropItems.length > 0
-                                        ? `Simpan semua ${dirtyCropItems.length} perubahan`
-                                        : `Simpan keseluruhan ${filteredComputedRows.length} baris (${activeInputWeekKey.toUpperCase()})`
-                                    }
-                                    className={`h-8 px-2.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                                      dirtyCropItems.length > 0
-                                        ? "bg-primary text-white shadow-sm hover:bg-primary/90"
-                                        : "bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
-                                    } disabled:opacity-50 disabled:cursor-not-allowed`}
-                                  >
-                                    <span className="material-symbols-outlined text-[13px]">
-                                      {isSavingAllWeekly ? "sync" : "done_all"}
-                                    </span>
-                                    <span>
-                                      {isSavingAllWeekly
-                                        ? "..."
-                                        : dirtyCropItems.length > 0
-                                          ? `Simpan (${dirtyCropItems.length})`
-                                          : "Simpan Semua"}
-                                    </span>
-                                  </button>
-                                </td>
-                              </tr>
-                              {rows}
-                            </>
-                          );
-                        })()}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        ) : (
+                          rows
+                        )}
                       </tbody>
                     </table>
                   </div>
-                )}
+                  );
+                })()}
 
               </div>
 
@@ -4260,7 +4342,7 @@ export default function HomeTab({
                               <div className="bg-white rounded-xl p-3 border border-[#eceefe] text-xs flex flex-col divide-y divide-[#f2f3fc] @[460px]:grid @[460px]:grid-cols-3 @[460px]:gap-3 @[460px]:divide-y-0">
                             <div className="flex items-center justify-between gap-2 pb-2 @[460px]:block @[460px]:pb-0">
                               <span className="text-[10px] font-bold text-[#8E94B7] uppercase whitespace-nowrap">
-                                End Inv
+                                Weekly Inv
                               </span>
                               <div className="font-mono tabular-nums font-bold @[460px]:mt-0.5 whitespace-nowrap">
                                 <span className="text-[#181a2c]">{fmtKg(rec.weeklyEndingKg)} Kg</span>

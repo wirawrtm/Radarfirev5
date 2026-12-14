@@ -51,7 +51,13 @@ import {
   subscribeLiveStress,
   updateLiveStressDataset,
 } from "../utils/liveStress";
-import type { OverviewDimension } from "./tabs/OverviewTab";
+import type {
+  EffectivenessAnalytics,
+  EffectivenessDimensionSummary,
+  EffectivenessMovementStatus,
+  EffectivenessRow,
+  OverviewDimension,
+} from "./tabs/OverviewTab";
 import { useFirebase } from "../contexts/FirebaseContext";
 import {
   areStockItemsEquivalent,
@@ -105,6 +111,9 @@ import { lazyWithRetry } from "../utils/lazyWithRetry";
 import { ToastBanner, type ToastState } from "./common/ToastBanner";
 
 const OverviewTab = lazyWithRetry(() => import("./tabs/OverviewTab"));
+const DirectorSummaryTab = lazyWithRetry(
+  () => import("./tabs/DirectorSummaryTab"),
+);
 const HomeTab = lazyWithRetry(() => import("./tabs/HomeTab"));
 const PartnerTab = lazyWithRetry(() => import("./tabs/PartnerTab"));
 const StockSummaryTab = lazyWithRetry(() => import("./tabs/StockSummaryTab"));
@@ -4709,7 +4718,16 @@ const Dashboard = ({
   const employeePerformanceData = useMemo(() => {
     const empSales: Record<
       string,
-      { employee: string; area: string; pog: number; currentStock: number }
+      {
+        employee: string;
+        area: string;
+        pog: number;
+        currentStock: number;
+        opening: number;
+        sellIn: number;
+        idle: number;
+        movementPct: number;
+      }
     > = {};
 
     teamMembers.forEach((member) => {
@@ -4747,6 +4765,10 @@ const Dashboard = ({
         area: area,
         pog: 0,
         currentStock: 0,
+        opening: 0,
+        sellIn: 0,
+        idle: 0,
+        movementPct: 0,
       };
     });
 
@@ -4767,10 +4789,24 @@ const Dashboard = ({
       if (empSales[matchedEmpClean]) {
         empSales[matchedEmpClean].pog += Number(item.pog || 0);
         empSales[matchedEmpClean].currentStock += Number(item.currentQty || 0);
+        empSales[matchedEmpClean].opening += Math.max(0, Number(item.lastQty || 0));
+        empSales[matchedEmpClean].sellIn += Math.max(0, Number(item.sellIn || 0));
+        empSales[matchedEmpClean].idle += Number(item.idleStock || 0);
       }
     });
 
-    const empSalesList = Object.values(empSales);
+    const empSalesList = Object.values(empSales).map((emp) => {
+      const avail = Math.max(0, emp.idle) + Math.max(0, emp.sellIn);
+      const rawPct = avail > 0 ? (emp.pog / avail) * 100 : emp.pog > 0 ? 100 : 0;
+      const movementPct =
+        emp.pog > 0
+          ? Math.min(100, Math.max(1, Math.round(rawPct)))
+          : 0;
+      return {
+        ...emp,
+        movementPct,
+      };
+    });
 
     // Sort for Highest (Top 5)
     const highest = [...empSalesList].sort((a, b) => b.pog - a.pog).slice(0, 5);
@@ -4786,6 +4822,769 @@ const Dashboard = ({
     userData,
     filterBelowArea,
     filterBelowTeam,
+  ]);
+
+  const effectivenessData = useMemo<EffectivenessAnalytics>(() => {
+    const computeMovement = (
+      idleKg: number,
+      stockInKg: number,
+      pogKg: number,
+      endingKg: number,
+    ): {
+      availableKg: number;
+      movementPct: number;
+      status: EffectivenessMovementStatus;
+    } => {
+      const safeIdle = Math.max(0, idleKg);
+      const safeIn = Math.max(0, stockInKg);
+      const safePog = Math.max(0, pogKg);
+      const safeEnding = Math.max(0, endingKg);
+      const availableKg = safeIdle + safeIn;
+
+      if (availableKg <= 0 && safePog <= 0 && safeEnding <= 0) {
+        return { availableKg: 0, movementPct: 0, status: "empty" };
+      }
+      if (safePog <= 0) {
+        return { availableKg, movementPct: 0, status: "stagnant" };
+      }
+      const rawPct = availableKg > 0 ? (safePog / availableKg) * 100 : 100;
+      const movementPct = Math.min(100, Math.max(1, Math.round(rawPct)));
+      return {
+        availableKg,
+        movementPct,
+        status: movementPct >= 50 ? "fast" : "slow",
+      };
+    };
+
+    const summarizeRows = (
+      rows: EffectivenessRow[],
+      mode: "channel" | "employee" | "hybrid" | "area",
+    ): EffectivenessDimensionSummary => {
+      let fastCount = 0;
+      let slowCount = 0;
+      let stagnantCount = 0;
+      let emptyCount = 0;
+      let stagnantStockKg = 0;
+      let sumAvailable = 0;
+      let sumPog = 0;
+      let totalStockInKg = 0;
+      let totalVisits = 0;
+      let visitedChannelsCount = 0;
+      let unvisitedChannelsCount = 0;
+      let totalAssignedChannelsCount = 0;
+
+      rows.forEach((r) => {
+        if (r.status === "fast") fastCount += 1;
+        else if (r.status === "slow") slowCount += 1;
+        else if (r.status === "stagnant") {
+          stagnantCount += 1;
+          stagnantStockKg += r.endingKg > 0 ? r.endingKg : r.availableKg;
+        } else {
+          emptyCount += 1;
+        }
+        sumAvailable += r.availableKg;
+        sumPog += r.pogKg;
+        totalStockInKg += r.stockInKg;
+
+        if (mode === "channel") {
+          totalVisits += r.totalVisits || 0;
+          totalAssignedChannelsCount += 1;
+          if (r.isVisited) visitedChannelsCount += 1;
+          else unvisitedChannelsCount += 1;
+        } else if (mode === "employee" || mode === "area") {
+          totalVisits += r.totalVisits || 0;
+          visitedChannelsCount += r.visitedCount || 0;
+          unvisitedChannelsCount += r.unvisitedCount || 0;
+          totalAssignedChannelsCount += r.totalCount || 0;
+        }
+      });
+
+      const rawOverall =
+        sumAvailable > 0 ? (sumPog / sumAvailable) * 100 : sumPog > 0 ? 100 : 0;
+      const overallMovementPct =
+        sumPog > 0 ? Math.min(100, Math.max(1, Math.round(rawOverall))) : 0;
+
+      return {
+        rows,
+        totalCount: rows.length,
+        fastCount,
+        slowCount,
+        stagnantCount,
+        emptyCount,
+        stagnantStockKg,
+        overallMovementPct,
+        totalStockInKg,
+        totalVisits,
+        visitedChannelsCount,
+        unvisitedChannelsCount,
+        totalAssignedChannelsCount,
+      };
+    };
+
+    const empIdToName: Record<string, string> = {};
+    const empById: Record<string, any> = {};
+    (isBusinessAnalyst ? employees : teamScope.emps).forEach((e) => {
+      if (e.doc_id) {
+        empById[String(e.doc_id)] = e;
+        if (e.name) empIdToName[String(e.doc_id)] = e.name;
+      }
+    });
+
+    const kioskIdByCleanName: Record<string, string> = {};
+    myKiosks.forEach((k) => {
+      const ck = cleanForMatch(k.name);
+      const idStr = String(k.doc_id || k.id || "");
+      if (ck && idStr && !kioskIdByCleanName[ck]) {
+        kioskIdByCleanName[ck] = idStr;
+      }
+    });
+
+    const resolveChannelKey = (
+      partnerId: string | null | undefined,
+      kioskName: string,
+    ) => {
+      if (partnerId) return `id_${String(partnerId)}`;
+      const ck = cleanForMatch(kioskName);
+      if (ck && kioskIdByCleanName[ck]) return `id_${kioskIdByCleanName[ck]}`;
+      return `name_${ck}`;
+    };
+
+    // Determine active month keys for visit counting
+    const resolvedMonthIdx =
+      filterBelowMonth && filterBelowMonth !== "All"
+        ? resolveMonthIdxFromFilter(filterBelowMonth)
+        : -1;
+    const activeMonthKeys: FiscalMonthKey[] =
+      resolvedMonthIdx !== -1
+        ? [MONTH_KEYS[resolvedMonthIdx] as FiscalMonthKey]
+        : [...FISCAL_MONTH_KEYS];
+
+    // Collect distinct visit events per canonical channel key
+    const visitWeeksByChannel = new Map<string, Set<string>>();
+    const weeklyMonthHitByChannel = new Set<string>();
+    const addVisitEvent = (chKey: string, mKey: string, eventToken: string) => {
+      if (!chKey) return;
+      let set = visitWeeksByChannel.get(chKey);
+      if (!set) {
+        set = new Set<string>();
+        visitWeeksByChannel.set(chKey, set);
+      }
+      set.add(`${mKey}_${eventToken}`);
+    };
+
+    // 1a. Primary weekly check-ins from weekly_partner_reports
+    (firestoreDataset?.weekly_partner_reports || []).forEach((docItem) => {
+      const pId = toValidDocId(docItem.partner_id, "");
+      if (!pId) return;
+      const chKey = `id_${pId}`;
+      activeMonthKeys.forEach((mKey) => {
+        const mCell = docItem?.[mKey];
+        if (!mCell) return;
+        WEEK_KEYS.forEach((wk) => {
+          const wc = mCell?.[wk];
+          if (!wc) return;
+          const hasVisit =
+            Boolean(wc.visit_date) ||
+            Boolean(wc.updated_by) ||
+            safeParseFloat(wc.in) > 0 ||
+            safeParseFloat(wc.pog) > 0 ||
+            safeParseFloat(wc.ending) > 0;
+          if (hasVisit) {
+            addVisitEvent(chKey, mKey, wk);
+            weeklyMonthHitByChannel.add(`${chKey}__${mKey}`);
+          }
+        });
+      });
+    });
+
+    // 1b. Legacy weekly check-ins from scopedRawWorkingData
+    scopedRawWorkingData.forEach((item) => {
+      if (!item.kiosk) return;
+      const chKey = resolveChannelKey(item.partner_id, item.kiosk);
+      activeMonthKeys.forEach((mKey) => {
+        const weeksMap = sanitizeWeeksMap(item[`weeks_${mKey}`]);
+        if (weeksMap) {
+          WEEK_KEYS.forEach((wk) => {
+            if (weeksMap[wk]) {
+              addVisitEvent(chKey, mKey, wk);
+              weeklyMonthHitByChannel.add(`${chKey}__${mKey}`);
+            }
+          });
+        }
+      });
+    });
+
+    // 1c. Monthly visit flag fallback (upd_<month> === "sales") if no weekly events exist for that month
+    scopedRawWorkingData.forEach((item) => {
+      if (!item.kiosk) return;
+      const chKey = resolveChannelKey(item.partner_id, item.kiosk);
+      activeMonthKeys.forEach((mKey) => {
+        if (weeklyMonthHitByChannel.has(`${chKey}__${mKey}`)) return;
+        const updVal = String(item[`upd_${mKey}`] || "")
+          .trim()
+          .toLowerCase();
+        if (updVal === "sales") {
+          addVisitEvent(chKey, mKey, "monthly");
+        }
+      });
+    });
+
+    const getChannelVisitCount = (chKey: string) =>
+      visitWeeksByChannel.get(chKey)?.size || 0;
+
+    // Filter active scoped kiosks consistently with overviewStats
+    let activeKiosks = [...myKiosks];
+    if (filterBelowChannel && filterBelowChannel !== "All") {
+      activeKiosks = activeKiosks.filter(
+        (k) =>
+          cleanForMatch(
+            getValidCategory(k.category, undefined, k.name, workingCategoryMap),
+          ) === cleanForMatch(filterBelowChannel),
+      );
+    }
+    if (filterBelowTeam && filterBelowTeam !== "All") {
+      activeKiosks = activeKiosks.filter((k) => {
+        const byId =
+          k.pic_employee_id && empIdToName[String(k.pic_employee_id)]
+            ? empIdToName[String(k.pic_employee_id)]
+            : "";
+        const resolvedPic =
+          byId ||
+          getDdaOfUser(k.pic || "", userData?.name, computedTeamProfiles);
+        return cleanForMatch(resolvedPic) === cleanForMatch(filterBelowTeam);
+      });
+    }
+    if (filterBelowArea && filterBelowArea !== "All") {
+      activeKiosks = activeKiosks.filter((k) => {
+        const byId =
+          k.pic_employee_id && empIdToName[String(k.pic_employee_id)]
+            ? empIdToName[String(k.pic_employee_id)]
+            : "";
+        const resolvedPic =
+          byId ||
+          getDdaOfUser(k.pic || "", userData?.name, computedTeamProfiles);
+        const matchedMember = teamMembers.find((m) =>
+          matchNames(m, resolvedPic),
+        );
+        const area =
+          getFromRecord<string>(teamAreas, matchedMember || resolvedPic) ||
+          k.area ||
+          "-";
+        return cleanForMatch(area) === cleanForMatch(filterBelowArea);
+      });
+    }
+    if (filterBelowCrop && filterBelowCrop !== "All") {
+      const activeKioskIds = new Set(
+        pogDataOverviewFiltered.map((item) => item.partner_id).filter(Boolean),
+      );
+      const activeKioskNames = new Set(
+        pogDataOverviewFiltered.map((item) => cleanForMatch(item.kiosk)),
+      );
+      activeKiosks = activeKiosks.filter(
+        (k) =>
+          (k.doc_id && activeKioskIds.has(k.doc_id)) ||
+          activeKioskNames.has(cleanForMatch(k.name)) ||
+          (k.division && checkCropMatch(k.division, filterBelowCrop)),
+      );
+    }
+
+    // 1. CHANNEL DIMENSION
+    const channelMap: Record<
+      string,
+      {
+        id: string;
+        partnerId: string | null;
+        name: string;
+        category: string;
+        area: string;
+        pic: string;
+        openingKg: number;
+        stockInKg: number;
+        pogKg: number;
+        endingKg: number;
+        idleKg: number;
+        subItems: Array<{ hasStock: boolean; pog: number }>;
+      }
+    > = {};
+
+    // 2. EMPLOYEE DIMENSION
+    const empMap: Record<
+      string,
+      {
+        id: string;
+        name: string;
+        area: string;
+        position: string;
+        openingKg: number;
+        stockInKg: number;
+        pogKg: number;
+        endingKg: number;
+        idleKg: number;
+        channels: Record<string, { hasStock: boolean; pog: number }>;
+        assignedChannels: Set<string>;
+      }
+    > = {};
+
+    teamMembers.forEach((member) => {
+      const mClean = cleanForMatch(member);
+      let area = "-";
+      const foundArea = getFromRecord<string>(teamAreas, member);
+      if (foundArea) {
+        area = foundArea;
+      } else if (mClean === cleanForMatch(userData?.name)) {
+        area = userData?.area || "-";
+      }
+      if (
+        filterBelowArea &&
+        filterBelowArea !== "All" &&
+        cleanForMatch(area) !== cleanForMatch(filterBelowArea)
+      ) {
+        return;
+      }
+      if (
+        filterBelowTeam &&
+        filterBelowTeam !== "All" &&
+        mClean !== cleanForMatch(filterBelowTeam)
+      ) {
+        return;
+      }
+      const rawPos = getFromRecord<string>(teamPositions, member) || "";
+      const pos = normalizePosition(rawPos);
+      empMap[mClean] = {
+        id: `emp_${mClean}`,
+        name: member,
+        area,
+        position: pos && pos !== "Unknown" && pos !== "Belum Terpetakan" ? pos : "",
+        openingKg: 0,
+        stockInKg: 0,
+        pogKg: 0,
+        endingKg: 0,
+        idleKg: 0,
+        channels: {},
+        assignedChannels: new Set<string>(),
+      };
+    });
+
+    // Seed assigned channels for employees and include scoped kiosks in Channel tab
+    const includeAllScopedKiosks =
+      !filterBelowMaterial || filterBelowMaterial === "All";
+
+    activeKiosks.forEach((k) => {
+      const chKey = resolveChannelKey(k.doc_id || k.id, k.name);
+      const byId =
+        k.pic_employee_id && empIdToName[String(k.pic_employee_id)]
+          ? empIdToName[String(k.pic_employee_id)]
+          : "";
+      const picName =
+        byId ||
+        getDdaOfUser(k.pic || "", userData?.name, computedTeamProfiles) ||
+        "Belum Terpetakan";
+      const matchedMember = teamMembers.find((m) => matchNames(m, picName));
+      const areaName =
+        (k.area && k.area !== "-" ? k.area : "") ||
+        getFromRecord<string>(teamAreas, matchedMember || picName) ||
+        "-";
+      const category = getValidCategory(
+        k.category,
+        undefined,
+        k.name,
+        workingCategoryMap,
+      );
+
+      if (includeAllScopedKiosks && !channelMap[chKey]) {
+        channelMap[chKey] = {
+          id: `ch_${chKey}`,
+          partnerId: k.doc_id || k.id ? String(k.doc_id || k.id) : null,
+          name: k.name,
+          category: category || "Channel",
+          area: areaName,
+          pic: picName,
+          openingKg: 0,
+          stockInKg: 0,
+          pogKg: 0,
+          endingKg: 0,
+          idleKg: 0,
+          subItems: [],
+        };
+      }
+
+      const picClean = cleanForMatch(matchedMember || picName);
+      if (empMap[picClean]) {
+        empMap[picClean].assignedChannels.add(chKey);
+      }
+    });
+
+    // 3. HYBRID DIMENSION
+    const hybridMap: Record<
+      string,
+      {
+        id: string;
+        name: string;
+        crops: Set<string>;
+        openingKg: number;
+        stockInKg: number;
+        pogKg: number;
+        endingKg: number;
+        idleKg: number;
+        channels: Record<string, { hasStock: boolean; pog: number }>;
+      }
+    > = {};
+
+    // 4. AREA DIMENSION
+    const areaMap: Record<
+      string,
+      {
+        id: string;
+        name: string;
+        pics: Set<string>;
+        openingKg: number;
+        stockInKg: number;
+        pogKg: number;
+        endingKg: number;
+        idleKg: number;
+        channels: Record<
+          string,
+          { hasStock: boolean; pog: number; visits: number }
+        >;
+      }
+    > = {};
+
+    pogDataOverviewFiltered.forEach((item) => {
+      const opening = Math.max(0, safeParseFloat(item.lastQty));
+      const stockIn = Math.max(0, safeParseFloat(item.sellIn));
+      const pog = Math.max(0, safeParseFloat(item.pog));
+      const ending = Math.max(0, safeParseFloat(item.currentQty));
+      const idle = safeParseFloat(item.idleStock);
+      const hasStock = opening + stockIn + ending > 0;
+
+      const kioskName = String(item.kiosk || "Tanpa Channel").trim();
+      const channelKey = resolveChannelKey(item.partner_id, kioskName);
+      const category = getValidCategory(
+        item.category,
+        undefined,
+        kioskName,
+        workingCategoryMap,
+      );
+      const picName = String(item.pic || "Belum Terpetakan").trim();
+      const areaName = String(item.area || "Tanpa Area").trim();
+      const hybridName = String(item.hybrid || "Belum Terpetakan").trim();
+      const cropName = String(item.crops || "").trim();
+
+      // Channel accumulation
+      if (!channelMap[channelKey]) {
+        channelMap[channelKey] = {
+          id: `ch_${channelKey}`,
+          partnerId: item.partner_id ? String(item.partner_id) : null,
+          name: kioskName,
+          category: category || "Channel",
+          area: areaName,
+          pic: picName,
+          openingKg: 0,
+          stockInKg: 0,
+          pogKg: 0,
+          endingKg: 0,
+          idleKg: 0,
+          subItems: [],
+        };
+      }
+      channelMap[channelKey].openingKg += opening;
+      channelMap[channelKey].stockInKg += stockIn;
+      channelMap[channelKey].pogKg += pog;
+      channelMap[channelKey].endingKg += ending;
+      channelMap[channelKey].idleKg += idle;
+      channelMap[channelKey].subItems.push({ hasStock, pog });
+
+      // Employee accumulation
+      const picClean = cleanForMatch(picName);
+      let matchedEmpKey = picClean;
+      if (!empMap[picClean]) {
+        const foundMember = teamMembers.find(
+          (m) => cleanForMatch(m) === picClean || matchNames(m, picName),
+        );
+        if (foundMember) {
+          matchedEmpKey = cleanForMatch(foundMember);
+        }
+      }
+      if (!empMap[matchedEmpKey] && picName && picName !== "Belum Terpetakan") {
+        const rawPos = getFromRecord<string>(teamPositions, picName) || "";
+        const pos = normalizePosition(rawPos);
+        empMap[matchedEmpKey] = {
+          id: `emp_${matchedEmpKey}`,
+          name: picName,
+          area: areaName,
+          position:
+            pos && pos !== "Unknown" && pos !== "Belum Terpetakan" ? pos : "",
+          openingKg: 0,
+          stockInKg: 0,
+          pogKg: 0,
+          endingKg: 0,
+          idleKg: 0,
+          channels: {},
+          assignedChannels: new Set<string>(),
+        };
+      }
+      if (empMap[matchedEmpKey]) {
+        empMap[matchedEmpKey].openingKg += opening;
+        empMap[matchedEmpKey].stockInKg += stockIn;
+        empMap[matchedEmpKey].pogKg += pog;
+        empMap[matchedEmpKey].endingKg += ending;
+        empMap[matchedEmpKey].idleKg += idle;
+        empMap[matchedEmpKey].assignedChannels.add(channelKey);
+        if (!empMap[matchedEmpKey].channels[channelKey]) {
+          empMap[matchedEmpKey].channels[channelKey] = {
+            hasStock: false,
+            pog: 0,
+          };
+        }
+        empMap[matchedEmpKey].channels[channelKey].hasStock =
+          empMap[matchedEmpKey].channels[channelKey].hasStock || hasStock;
+        empMap[matchedEmpKey].channels[channelKey].pog += pog;
+      }
+
+      // Hybrid accumulation
+      const hybridKey = cleanForMatch(hybridName) || "unknown";
+      if (!hybridMap[hybridKey]) {
+        hybridMap[hybridKey] = {
+          id: `hyb_${hybridKey}`,
+          name: hybridName,
+          crops: new Set<string>(),
+          openingKg: 0,
+          stockInKg: 0,
+          pogKg: 0,
+          endingKg: 0,
+          idleKg: 0,
+          channels: {},
+        };
+      }
+      if (cropName && cropName !== "Belum Terpetakan") {
+        hybridMap[hybridKey].crops.add(cropName);
+      }
+      hybridMap[hybridKey].openingKg += opening;
+      hybridMap[hybridKey].stockInKg += stockIn;
+      hybridMap[hybridKey].pogKg += pog;
+      hybridMap[hybridKey].endingKg += ending;
+      hybridMap[hybridKey].idleKg += idle;
+      if (!hybridMap[hybridKey].channels[channelKey]) {
+        hybridMap[hybridKey].channels[channelKey] = { hasStock: false, pog: 0 };
+      }
+      hybridMap[hybridKey].channels[channelKey].hasStock =
+        hybridMap[hybridKey].channels[channelKey].hasStock || hasStock;
+      hybridMap[hybridKey].channels[channelKey].pog += pog;
+
+      // Area accumulation
+      const areaKey = cleanForMatch(areaName) || "tanpaarea";
+      if (!areaMap[areaKey]) {
+        areaMap[areaKey] = {
+          id: `area_${areaKey}`,
+          name: areaName,
+          pics: new Set<string>(),
+          openingKg: 0,
+          stockInKg: 0,
+          pogKg: 0,
+          endingKg: 0,
+          idleKg: 0,
+          channels: {},
+        };
+      }
+      if (picName && picName !== "Belum Terpetakan") {
+        areaMap[areaKey].pics.add(picName);
+      }
+      areaMap[areaKey].openingKg += opening;
+      areaMap[areaKey].stockInKg += stockIn;
+      areaMap[areaKey].pogKg += pog;
+      areaMap[areaKey].endingKg += ending;
+      areaMap[areaKey].idleKg += idle;
+      if (!areaMap[areaKey].channels[channelKey]) {
+        areaMap[areaKey].channels[channelKey] = {
+          hasStock: false,
+          pog: 0,
+          visits: getChannelVisitCount(channelKey),
+        };
+      }
+      areaMap[areaKey].channels[channelKey].hasStock =
+        areaMap[areaKey].channels[channelKey].hasStock || hasStock;
+      areaMap[areaKey].channels[channelKey].pog += pog;
+    });
+
+    const channelRows: EffectivenessRow[] = Object.entries(channelMap).map(
+      ([chKey, c]) => {
+        const stats = computeMovement(
+          c.idleKg,
+          c.stockInKg,
+          c.pogKg,
+          c.endingKg,
+        );
+        const stagnantSubCount = c.subItems.filter(
+          (s) => s.hasStock && s.pog <= 0,
+        ).length;
+        const totalVisits = getChannelVisitCount(chKey);
+        return {
+          id: c.id,
+          name: c.name,
+          subtitle: `${c.category} · ${c.area} · PIC: ${c.pic}`,
+          openingKg: c.openingKg,
+          stockInKg: c.stockInKg,
+          availableKg: stats.availableKg,
+          pogKg: c.pogKg,
+          endingKg: c.endingKg,
+          idleKg: c.idleKg,
+          movementPct: stats.movementPct,
+          status: stats.status,
+          subItemCount: c.subItems.length,
+          stagnantSubCount,
+          stagnantSubLabel: "item mandek",
+          totalVisits,
+          isVisited: totalVisits > 0,
+        };
+      },
+    );
+
+    const employeeRows: EffectivenessRow[] = Object.values(empMap).map((e) => {
+      const stats = computeMovement(
+        e.idleKg,
+        e.stockInKg,
+        e.pogKg,
+        e.endingKg,
+      );
+      const chList = Object.values(e.channels);
+      const stagnantSubCount = chList.filter(
+        (ch) => ch.hasStock && ch.pog <= 0,
+      ).length;
+
+      let visitedCount = 0;
+      let totalVisits = 0;
+      e.assignedChannels.forEach((chKey) => {
+        const vCount = getChannelVisitCount(chKey);
+        if (vCount > 0) {
+          visitedCount += 1;
+          totalVisits += vCount;
+        }
+      });
+      const totalCount = e.assignedChannels.size;
+      const unvisitedCount = Math.max(0, totalCount - visitedCount);
+      const visitPct =
+        totalCount > 0 ? Math.round((visitedCount / totalCount) * 100) : 0;
+
+      return {
+        id: e.id,
+        name: e.name,
+        subtitle: e.position ? `${e.area} · ${e.position}` : e.area,
+        openingKg: e.openingKg,
+        stockInKg: e.stockInKg,
+        availableKg: stats.availableKg,
+        pogKg: e.pogKg,
+        endingKg: e.endingKg,
+        idleKg: e.idleKg,
+        movementPct: stats.movementPct,
+        status: stats.status,
+        subItemCount: chList.length,
+        stagnantSubCount,
+        stagnantSubLabel: "channel mandek",
+        visitedCount,
+        unvisitedCount,
+        totalCount,
+        visitPct,
+        totalVisits,
+      };
+    });
+
+    const hybridRows: EffectivenessRow[] = Object.values(hybridMap).map((h) => {
+      const stats = computeMovement(
+        h.idleKg,
+        h.stockInKg,
+        h.pogKg,
+        h.endingKg,
+      );
+      const chList = Object.values(h.channels);
+      const stagnantSubCount = chList.filter(
+        (ch) => ch.hasStock && ch.pog <= 0,
+      ).length;
+      const cropsText =
+        h.crops.size > 0 ? Array.from(h.crops).slice(0, 2).join(", ") : "Hybrid";
+      return {
+        id: h.id,
+        name: h.name,
+        subtitle: `${cropsText} · ${chList.length} channel`,
+        openingKg: h.openingKg,
+        stockInKg: h.stockInKg,
+        availableKg: stats.availableKg,
+        pogKg: h.pogKg,
+        endingKg: h.endingKg,
+        idleKg: h.idleKg,
+        movementPct: stats.movementPct,
+        status: stats.status,
+        subItemCount: chList.length,
+        stagnantSubCount,
+        stagnantSubLabel: "channel mandek",
+      };
+    });
+
+    const areaRows: EffectivenessRow[] = Object.values(areaMap).map((a) => {
+      const stats = computeMovement(
+        a.idleKg,
+        a.stockInKg,
+        a.pogKg,
+        a.endingKg,
+      );
+      const chList = Object.values(a.channels);
+      const stagnantSubCount = chList.filter(
+        (ch) => ch.hasStock && ch.pog <= 0,
+      ).length;
+      const visitedCount = chList.filter((ch) => ch.visits > 0).length;
+      const totalVisits = chList.reduce((acc, ch) => acc + ch.visits, 0);
+      const totalCount = chList.length;
+      const unvisitedCount = Math.max(0, totalCount - visitedCount);
+      const visitPct =
+        totalCount > 0 ? Math.round((visitedCount / totalCount) * 100) : 0;
+      return {
+        id: a.id,
+        name: a.name,
+        subtitle: `${a.pics.size} PIC · ${totalCount} channel`,
+        openingKg: a.openingKg,
+        stockInKg: a.stockInKg,
+        availableKg: stats.availableKg,
+        pogKg: a.pogKg,
+        endingKg: a.endingKg,
+        idleKg: a.idleKg,
+        movementPct: stats.movementPct,
+        status: stats.status,
+        subItemCount: totalCount,
+        stagnantSubCount,
+        stagnantSubLabel: "channel mandek",
+        visitedCount,
+        unvisitedCount,
+        totalCount,
+        visitPct,
+        totalVisits,
+      };
+    });
+
+    return {
+      channel: summarizeRows(channelRows, "channel"),
+      employee: summarizeRows(employeeRows, "employee"),
+      hybrid: summarizeRows(hybridRows, "hybrid"),
+      area: summarizeRows(areaRows, "area"),
+    };
+  }, [
+    pogDataOverviewFiltered,
+    firestoreDataset?.weekly_partner_reports,
+    filterBelowMonth,
+    filterBelowChannel,
+    filterBelowMaterial,
+    filterBelowTeam,
+    filterBelowArea,
+    filterBelowCrop,
+    isBusinessAnalyst,
+    employees,
+    teamScope.emps,
+    myKiosks,
+    scopedRawWorkingData,
+    teamMembers,
+    teamAreas,
+    teamPositions,
+    userData,
+    computedTeamProfiles,
+    workingCategoryMap,
   ]);
 
   // Filter active POG team members based on selected crop filter
@@ -7757,6 +8556,7 @@ const Dashboard = ({
             overviewMetricFilter={overviewMetricFilter}
             setOverviewMetricFilter={setOverviewMetricFilter}
             employeePerformanceData={employeePerformanceData}
+            effectivenessData={effectivenessData}
             overviewHistoryData={overviewHistoryData}
             historyFilterArea={historyFilterArea}
             setHistoryFilterArea={setHistoryFilterArea}
@@ -7771,6 +8571,30 @@ const Dashboard = ({
             selectedClusters={selectedClusters}
             setSelectedClusters={setSelectedClusters}
             grandTotalStats={grandTotalStats}
+            weeklyProgressReport={weeklyProgressReport}
+          />
+        )}
+
+        {activeTab === "director" && (
+          <DirectorSummaryTab
+            filterBelowMonth={filterBelowMonth}
+            setFilterBelowMonth={setFilterBelowMonth}
+            filterBelowChannel={filterBelowChannel}
+            setFilterBelowChannel={setFilterBelowChannel}
+            filterBelowMaterial={filterBelowMaterial}
+            setFilterBelowMaterial={setFilterBelowMaterial}
+            filterBelowTeam={filterBelowTeam}
+            setFilterBelowTeam={setFilterBelowTeam}
+            filterBelowArea={filterBelowArea}
+            setFilterBelowArea={setFilterBelowArea}
+            filterBelowCrop={filterBelowCrop}
+            setFilterBelowCrop={setFilterBelowCrop}
+            filterOptions={filterOptions}
+            overviewStats={overviewStats}
+            overviewUseMt={overviewUseMt}
+            effectivenessData={effectivenessData}
+            totalSummary={totalSummary}
+            overviewHistoryData={overviewHistoryData}
             weeklyProgressReport={weeklyProgressReport}
           />
         )}

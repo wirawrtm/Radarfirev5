@@ -153,10 +153,7 @@ export const EditModal: React.FC<EditModalProps> = ({
             </span>
           </div>
           <div className="text-right">
-            <span className="inline-block px-2.5 py-1 rounded-lg bg-[#f4f2ff] border border-[#dce2ff] text-[10px] font-bold text-primary uppercase tracking-wider">
-              CLOSING {targetMonthKey.toUpperCase()} · PER LOT
-            </span>
-            <p className="text-[10px] text-[#8E94B7] font-semibold mt-0.5">
+            <p className="text-[10px] text-[#8E94B7] font-semibold">
               Input stock terakhir akhir bulan per nomor lot
             </p>
           </div>
@@ -204,28 +201,6 @@ export const EditModal: React.FC<EditModalProps> = ({
                 {monthOpeningStock} Kg
               </span>
             </div>
-          </div>
-
-          <div className="px-3.5 py-2.5 rounded-2xl bg-[#fbf8ff] border border-[#edecff] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="material-symbols-outlined text-[16px] text-primary shrink-0">
-                calendar_month
-              </span>
-              <span className="text-xs font-bold text-[#181a2c]">
-                Bulan Closing
-              </span>
-            </div>
-            <select
-              value={targetMonthKey}
-              onChange={(e) => setTargetMonthKey(e.target.value as FiscalMonthKey)}
-              className="h-8 px-2.5 rounded-lg bg-white border border-[#dce2ff] text-xs font-bold text-primary uppercase outline-none cursor-pointer"
-            >
-              {FISCAL_MONTH_KEYS.map((mk) => (
-                <option key={mk} value={mk}>
-                  {mk.toUpperCase()}
-                </option>
-              ))}
-            </select>
           </div>
 
           <div className="space-y-1.5">

@@ -30,6 +30,7 @@ const MENU_COLUMNS: Array<{
   { key: "stock", label: "Stock", icon: "donut_large", desc: "Stock Summary" },
   { key: "pog", label: "POG", icon: "trending_up", desc: "POG Tracking" },
   { key: "overview", label: "Overview", icon: "analytics", desc: "Analitik Utama" },
+  { key: "director", label: "Direktur", icon: "workspace_premium", desc: "Ringkasan Direktur" },
   { key: "temp", label: "Database", icon: "database", desc: "Manajemen Data" },
   {
     key: "access",
@@ -44,6 +45,16 @@ function buildNormalizedRuleRow(
   source?: Record<string, boolean>,
 ): Record<string, boolean> {
   const base = source || DEFAULT_ACCESS_RULES[pos];
+  const cleanPos = cleanForMatch(pos);
+  const isBA = cleanPos === "businessanalyst" || cleanPos === "admin";
+  const isLeadership =
+    isBA ||
+    cleanPos === "countryhead" ||
+    cleanPos === "commerciallead" ||
+    cleanPos === "vegetablessalesmanager" ||
+    cleanPos === "areasalesmanager" ||
+    cleanPos.includes("direktur") ||
+    cleanPos.includes("director");
   if (base) {
     return {
       home: !!base.home,
@@ -51,19 +62,20 @@ function buildNormalizedRuleRow(
       stock: !!base.stock,
       pog: !!base.pog,
       overview: !!base.overview,
+      director:
+        base.director !== undefined ? !!base.director : isLeadership,
       analyze: base.analyze !== undefined ? !!base.analyze : true,
       temp: !!base.temp,
       access: !!base.access,
     };
   }
-  const cleanPos = cleanForMatch(pos);
-  const isBA = cleanPos === "businessanalyst" || cleanPos === "admin";
   return {
     home: true,
     partner: true,
     stock: true,
     pog: true,
     overview: isBA,
+    director: isLeadership,
     analyze: true,
     temp: isBA,
     access: isBA,
@@ -230,6 +242,7 @@ export default function AccessTab({
             stock: true,
             pog: true,
             overview: true,
+            director: true,
             analyze: true,
             temp: true,
             access: true,
@@ -240,6 +253,7 @@ export default function AccessTab({
             stock: true,
             pog: true,
             overview: false,
+            director: false,
             analyze: false,
             temp: false,
             access: false,

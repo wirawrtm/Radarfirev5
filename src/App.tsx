@@ -201,6 +201,7 @@ export default function App() {
         pog: true,
         weekly: true,
         overview: true,
+        director: true,
         temp: true,
         access: true,
       };
@@ -209,6 +210,15 @@ export default function App() {
     const cleanPos = cleanForMatch(pos);
     const cleanNormalized = cleanForMatch(normalizedPosition);
     const isAdminPos = cleanPos === "admin" || cleanNormalized === "admin";
+    const isDirectorLeadership =
+      isAdminPos ||
+      cleanNormalized === "businessanalyst" ||
+      cleanNormalized === "countryhead" ||
+      cleanNormalized === "commerciallead" ||
+      cleanNormalized === "vegetablessalesmanager" ||
+      cleanNormalized === "areasalesmanager" ||
+      cleanNormalized.includes("direktur") ||
+      cleanNormalized.includes("director");
 
     let matchingKey = Object.keys(accessRules || {}).find(
       (key) => cleanForMatch(key) === cleanPos,
@@ -230,6 +240,9 @@ export default function App() {
           (rules as any).weekly ??
           ((rules.pog ?? true) || (rules.overview ?? true) || isAdminPos),
         overview: isAdminPos ? true : (rules.overview ?? true),
+        director: isAdminPos
+          ? true
+          : ((rules as any).director ?? isDirectorLeadership),
         temp: isAdminPos ? true : (rules.temp ?? true),
         access: isAdminPos ? true : (rules.access ?? true),
       };
@@ -241,6 +254,7 @@ export default function App() {
       pog: true,
       weekly: true,
       overview: true,
+      director: true,
       temp: true,
       access: true,
     };
@@ -252,6 +266,7 @@ export default function App() {
   const hasPogTab = userData ? !!tabPermissions.pog : false;
   const hasWeeklyTab = userData ? !!tabPermissions.weekly : false;
   const hasOverviewTab = userData ? !!tabPermissions.overview : false;
+  const hasDirectorTab = userData ? !!tabPermissions.director : false;
   const hasTempTab = userData ? !!tabPermissions.temp : false;
   const hasLotAdjustmentTab = userData ? hasTempTab || isSoleAdmin : false;
   const hasAccessTab = userData
@@ -270,9 +285,11 @@ export default function App() {
         (!hasTempTab && activeTab === "temp") ||
         (!hasLotAdjustmentTab && activeTab === "lot_adjustment") ||
         (!hasOverviewTab && activeTab === "overview") ||
+        (!hasDirectorTab && activeTab === "director") ||
         (!hasAccessTab && activeTab === "access"))
     ) {
       if (hasHomeTab) setActiveTab("home");
+      else if (hasDirectorTab) setActiveTab("director");
       else if (hasOverviewTab) setActiveTab("overview");
       else if (hasPartnerTab) setActiveTab("partner");
       else if (hasStockTab) setActiveTab("summary");
@@ -293,6 +310,7 @@ export default function App() {
     hasTempTab,
     hasLotAdjustmentTab,
     hasOverviewTab,
+    hasDirectorTab,
     hasAccessTab,
   ]);
 
@@ -642,6 +660,28 @@ export default function App() {
 
           <div className="h-[1px] bg-[#154be2]/10 my-1 lg:mx-2" />
 
+          {hasDirectorTab && (
+            <button
+              onClick={() => setActiveTab("director")}
+              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
+                activeTab === "director"
+                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
+                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
+              }`}
+            >
+              <span
+                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "director" ? "font-normal" : ""}`}
+              >
+                workspace_premium
+              </span>
+              <span
+                className={`font-semibold text-xs hidden whitespace-nowrap ${isSidebarExpanded ? "lg:block" : ""}`}
+              >
+                Ringkasan Direktur
+              </span>
+            </button>
+          )}
+
           {hasOverviewTab && (
             <button
               onClick={() => setActiveTab("overview")}
@@ -872,6 +912,26 @@ export default function App() {
           </button>
 
           <div className="flex flex-row items-center justify-start gap-0.5 h-13 px-1.5 overflow-x-auto no-scrollbar-x">
+            {hasDirectorTab && (
+              <button
+                onClick={() => setActiveTab("director")}
+                className={`flex flex-col items-center justify-center shrink-0 h-11 px-2 rounded-xl transition-all duration-200 select-none ${
+                  activeTab === "director"
+                    ? "bg-[#154be2]/12 text-[#154be2] font-extrabold"
+                    : "text-[#8E94B7] hover:text-[#181a2c]"
+                }`}
+              >
+                <span
+                  className={`material-symbols-outlined text-[18px] leading-tight ${activeTab === "director" ? "font-semibold" : ""}`}
+                >
+                  workspace_premium
+                </span>
+                <span className="text-[7px] font-bold uppercase tracking-wider leading-none mt-0.5">
+                  Direktur
+                </span>
+              </button>
+            )}
+
             {hasOverviewTab && (
               <button
                 onClick={() => setActiveTab("overview")}

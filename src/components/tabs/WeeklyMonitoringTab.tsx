@@ -1470,15 +1470,15 @@ export default function WeeklyMonitoringTab({
   const unitLabel = localUseMt ? "MT" : "Kg";
 
   return (
-    <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-5">
+    <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-4 sm:space-y-5">
       {/* Header Zone with Sub-Page Switcher */}
-      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 px-1">
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 sm:gap-4 px-0.5 sm:px-1">
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
           <div>
-            <h1 className="text-xl font-bold text-[#181a2c] tracking-tight">
+            <h1 className="text-lg sm:text-xl font-bold text-[#181a2c] tracking-tight">
               {activeSubPage === "monitor" ? "Monitoring Mingguan" : "Input Komitmen Mingguan"}
             </h1>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#646987] mt-1 font-medium">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-[#646987] mt-0.5 sm:mt-1 font-medium">
               <span>{activeMonthLabel}</span>
               <span aria-hidden="true">·</span>
               <span>{activeWeekConfig?.crop_year || "FY2026"}</span>
@@ -1495,40 +1495,46 @@ export default function WeeklyMonitoringTab({
           <div
             role="tablist"
             aria-label="Halaman Weekly Monitor"
-            className="inline-flex items-center p-1 bg-white border border-[#e2e8f0] rounded-xl self-start sm:self-auto"
+            className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-white border border-[#e2e8f0] rounded-xl w-full sm:w-auto gap-1 sm:gap-0"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeSubPage === "monitor"}
               onClick={() => setActiveSubPage("monitor")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap min-w-0 cursor-pointer ${
                 activeSubPage === "monitor"
                   ? "bg-[#154be2] text-white"
                   : "text-[#646987] hover:text-[#181a2c]"
               }`}
             >
-              <span className="material-symbols-outlined text-[15px]">monitoring</span>
-              Monitoring Mingguan
+              <span className="material-symbols-outlined text-[15px] shrink-0">monitoring</span>
+              <span className="sm:hidden truncate">Monitoring</span>
+              <span className="hidden sm:inline">Monitoring Mingguan</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeSubPage === "commitments"}
               onClick={() => setActiveSubPage("commitments")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap min-w-0 cursor-pointer ${
                 activeSubPage === "commitments"
                   ? "bg-[#154be2] text-white"
                   : "text-[#646987] hover:text-[#181a2c]"
               }`}
             >
-              <span className="material-symbols-outlined text-[15px]">edit_note</span>
-              Input Komitmen ({weeklyCommitmentsAll.length})
+              <span className="material-symbols-outlined text-[15px] shrink-0">edit_note</span>
+              <span className="sm:hidden truncate">
+                Komitmen ({weeklyCommitmentsAll.length})
+              </span>
+              <span className="hidden sm:inline">
+                Input Komitmen ({weeklyCommitmentsAll.length})
+              </span>
             </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 w-full xl:w-auto">
           {/* Month Selector */}
           <select
             aria-label="Pilih Bulan Fiskal"
@@ -1537,7 +1543,7 @@ export default function WeeklyMonitoringTab({
               const found = fiscalMonthOptions.find((m) => m.key === e.target.value);
               if (found) setFilterBelowMonth(found.globalLabel);
             }}
-            className="h-9 px-3 rounded-xl bg-white border border-[#e2e8f0] text-xs font-semibold text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
+            className="flex-1 min-w-0 xl:flex-none h-10 sm:h-9 px-2.5 sm:px-3 rounded-xl bg-white border border-[#e2e8f0] text-xs font-semibold text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
           >
             {fiscalMonthOptions.map((m) => (
               <option key={m.key} value={m.key}>
@@ -1547,11 +1553,11 @@ export default function WeeklyMonitoringTab({
           </select>
 
           {/* Unit Switcher */}
-          <div className="inline-flex items-center p-1 bg-white border border-[#e2e8f0] rounded-xl">
+          <div className="inline-flex items-center p-1 bg-white border border-[#e2e8f0] rounded-xl shrink-0 h-10 sm:h-9">
             <button
               type="button"
               onClick={() => setLocalUseMt(false)}
-              className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2.5 sm:px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 !localUseMt
                   ? "bg-[#154be2] text-white"
                   : "text-[#646987] hover:text-[#181a2c]"
@@ -1562,7 +1568,7 @@ export default function WeeklyMonitoringTab({
             <button
               type="button"
               onClick={() => setLocalUseMt(true)}
-              className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2.5 sm:px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 localUseMt
                   ? "bg-[#154be2] text-white"
                   : "text-[#646987] hover:text-[#181a2c]"
@@ -1576,10 +1582,11 @@ export default function WeeklyMonitoringTab({
             <button
               type="button"
               onClick={handleExportExcel}
-              className="h-9 px-4 rounded-xl bg-[#154be2] hover:bg-[#154be2]/90 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className="h-10 sm:h-9 px-3 sm:px-4 rounded-xl bg-[#154be2] hover:bg-[#154be2]/90 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <span className="material-symbols-outlined text-[16px]">download</span>
-              Export Excel
+              <span className="sm:hidden">Export</span>
+              <span className="hidden sm:inline">Export Excel</span>
             </button>
           )}
         </div>
@@ -1598,54 +1605,65 @@ export default function WeeklyMonitoringTab({
       ) : (
         <>
           {/* Filter & Week Focus Bar */}
-          <div className="bg-white rounded-2xl border border-[#e6e7f7] p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3 sm:p-4 space-y-2.5 sm:space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
           {/* Segmented Week Focus Control */}
-          <div className="flex items-center gap-1 p-1 bg-[#f4f2ff] rounded-xl overflow-x-auto no-scrollbar-x">
+          <div className="grid grid-cols-5 sm:flex sm:items-center gap-1 p-1 bg-[#f4f2ff] rounded-xl sm:overflow-x-auto no-scrollbar-x">
             <button
               type="button"
               onClick={() => setSelectedWeek("all")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-1 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap min-w-0 flex flex-col sm:flex-row items-center justify-center cursor-pointer ${
                 selectedWeek === "all"
                   ? "bg-white text-[#154be2] shadow-sm"
                   : "text-[#646987] hover:text-[#181a2c]"
               }`}
             >
-              Semua Minggu (W1–W4)
+              <span className="sm:hidden">Semua</span>
+              <span className="sm:hidden text-[9px] font-mono opacity-75 leading-tight">
+                W1–W4
+              </span>
+              <span className="hidden sm:inline">Semua Minggu (W1–W4)</span>
             </button>
             {WEEK_KEYS.map((wk) => (
               <button
                 key={wk}
                 type="button"
                 onClick={() => setSelectedWeek(wk)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-1 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap min-w-0 flex flex-col sm:flex-row sm:gap-1 items-center justify-center cursor-pointer ${
                   selectedWeek === wk
                     ? "bg-white text-[#154be2] shadow-sm"
                     : "text-[#646987] hover:text-[#181a2c]"
                 }`}
               >
-                {wk.toUpperCase()} · {formatWeekRangeShort(weekRanges[wk])}
+                <span>{wk.toUpperCase()}</span>
+                <span className="sm:hidden text-[8.5px] font-mono opacity-75 truncate max-w-full leading-tight">
+                  {formatWeekRangeShort(weekRanges[wk])}
+                </span>
+                <span className="hidden sm:inline">
+                  · {formatWeekRangeShort(weekRanges[wk])}
+                </span>
               </button>
             ))}
           </div>
 
           {/* Visit Status Filter */}
-          <div className="flex items-center gap-1 p-1 bg-[#f4f2ff] rounded-xl shrink-0">
+          <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-[#f4f2ff] rounded-xl w-full lg:w-auto shrink-0">
             <button
               type="button"
               onClick={() => setVisitStatusFilter("all")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-1.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap min-w-0 flex items-center justify-center cursor-pointer ${
                 visitStatusFilter === "all"
                   ? "bg-white text-[#181a2c] shadow-sm"
                   : "text-[#646987] hover:text-[#181a2c]"
               }`}
             >
-              Semua Status
+              <span className="sm:hidden">Semua</span>
+              <span className="hidden sm:inline">Semua Status</span>
             </button>
             <button
               type="button"
               onClick={() => setVisitStatusFilter("visited")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-1.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap min-w-0 flex items-center justify-center cursor-pointer ${
                 visitStatusFilter === "visited"
                   ? "bg-white text-emerald-700 shadow-sm"
                   : "text-[#646987] hover:text-[#181a2c]"
@@ -1656,7 +1674,7 @@ export default function WeeklyMonitoringTab({
             <button
               type="button"
               onClick={() => setVisitStatusFilter("unvisited")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-1.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap min-w-0 flex items-center justify-center cursor-pointer ${
                 visitStatusFilter === "unvisited"
                   ? "bg-white text-rose-700 shadow-sm"
                   : "text-[#646987] hover:text-[#181a2c]"
@@ -1667,8 +1685,8 @@ export default function WeeklyMonitoringTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <div className="relative sm:col-span-2 lg:col-span-1">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-2.5">
+          <div className="relative col-span-2 lg:col-span-1">
             <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[16px] text-[#8E94B7]">
               search
             </span>
@@ -1685,7 +1703,7 @@ export default function WeeklyMonitoringTab({
             aria-label="Filter PIC"
             value={selectedPicFilter}
             onChange={(e) => setSelectedPicFilter(e.target.value)}
-            className="h-9 px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-medium text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
+            className="w-full min-w-0 h-9 px-2.5 sm:px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-medium text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
           >
             <option value="All">Semua PIC / Sales</option>
             {filterMeta.pics.map((p) => (
@@ -1699,7 +1717,7 @@ export default function WeeklyMonitoringTab({
             aria-label="Filter Area"
             value={selectedAreaFilter}
             onChange={(e) => setSelectedAreaFilter(e.target.value)}
-            className="h-9 px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-medium text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
+            className="w-full min-w-0 h-9 px-2.5 sm:px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-medium text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
           >
             <option value="All">Semua Area</option>
             {filterMeta.areas.map((a) => (
@@ -1713,7 +1731,7 @@ export default function WeeklyMonitoringTab({
             aria-label="Filter Kategori Partner"
             value={selectedCategoryFilter}
             onChange={(e) => setSelectedCategoryFilter(e.target.value)}
-            className="h-9 px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-medium text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
+            className="w-full min-w-0 h-9 px-2.5 sm:px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-medium text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
           >
             <option value="All">Semua Kategori</option>
             {filterMeta.categories.map((c) => (
@@ -1723,12 +1741,12 @@ export default function WeeklyMonitoringTab({
             ))}
           </select>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
             <select
               aria-label="Filter Divisi Crop"
               value={filterBelowCrop}
               onChange={(e) => setFilterBelowCrop(e.target.value)}
-              className="flex-1 h-9 px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-medium text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
+              className="flex-1 min-w-0 h-9 px-2.5 sm:px-3 rounded-xl bg-[#fbfaff] border border-[#e2e8f0] text-xs font-medium text-[#181a2c] focus:outline-none focus:border-[#154be2] cursor-pointer"
             >
               <option value="All">Semua Crop</option>
               {CROP_OPTIONS.map((crop) => (
@@ -1741,117 +1759,24 @@ export default function WeeklyMonitoringTab({
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="h-9 px-3 rounded-xl border border-[#e2e8f0] bg-white hover:bg-slate-50 text-xs font-semibold text-[#434655] whitespace-nowrap shrink-0 cursor-pointer"
+                title="Reset semua filter"
+                aria-label="Reset semua filter"
+                className="h-9 px-2.5 sm:px-3 rounded-xl border border-[#e2e8f0] bg-white hover:bg-slate-50 text-xs font-semibold text-[#434655] whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center justify-center"
               >
-                Reset
+                <span className="material-symbols-outlined text-[15px] sm:hidden">
+                  restart_alt
+                </span>
+                <span className="hidden sm:inline">Reset</span>
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* KPI Strip (4 Columns) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#646987]">
-              Check-In Kios ({selectedWeek === "all" ? "W1–W4" : selectedWeek.toUpperCase()})
-            </span>
-            <span className="font-mono tabular-nums text-xs font-bold text-[#154be2]">
-              {kpiSummary.completionPct}%
-            </span>
-          </div>
-          <div className="text-2xl font-bold text-[#181a2c] font-mono tabular-nums">
-            {kpiSummary.visitedKiosks} / {kpiSummary.totalKiosks}
-          </div>
-          <div className="space-y-1.5">
-            <div className="h-1.5 w-full bg-[#eef0fb] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[#154be2] rounded-full transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.max(0, kpiSummary.completionPct))}%` }}
-              />
-            </div>
-            <p className="text-[11px] text-[#646987] font-medium tabular-nums">
-              {kpiSummary.recordedHybrids > 0 || kpiSummary.recordedLots === 0
-                ? `${kpiSummary.recordedHybrids} laporan hybrid`
-                : `${kpiSummary.recordedLots} lot tercatat`}{" "}
-              · {kpiSummary.unvisitedKiosks} kios belum input
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-5 flex flex-col justify-between gap-2">
-          <span className="text-xs font-semibold text-[#646987]">
-            Total Stock In ({selectedWeek === "all" ? "Bulan Ini" : selectedWeek.toUpperCase()})
-          </span>
-          <div className="text-2xl font-bold text-[#154be2] font-mono tabular-nums">
-            {fmtMetric(kpiSummary.stockInKg, localUseMt)}
-          </div>
-          <p className="text-[11px] text-[#646987] font-medium">
-            Penambahan stok baru tercatat
-          </p>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#646987]">
-              POG / Actual ({selectedWeek === "all" ? "Bulan Ini" : selectedWeek.toUpperCase()})
-            </span>
-            {kpiSummary.commitmentKg > 0 && (
-              <span
-                className={`font-mono tabular-nums text-xs font-bold ${
-                  kpiSummary.commitmentAchPct >= 100
-                    ? "text-emerald-700"
-                    : kpiSummary.commitmentAchPct >= 60
-                      ? "text-[#154be2]"
-                      : "text-amber-700"
-                }`}
-              >
-                {kpiSummary.commitmentAchPct}% Target
-              </span>
-            )}
-          </div>
-          <div className="text-2xl font-bold text-emerald-700 font-mono tabular-nums">
-            {fmtMetric(kpiSummary.effectiveActualKg, localUseMt)}
-          </div>
-          {kpiSummary.commitmentKg > 0 ? (
-            <p className="text-[11px] text-[#646987] font-medium font-mono tabular-nums">
-              Target Komit: {fmtMetric(kpiSummary.commitmentKg, localUseMt)}
-            </p>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setActiveSubPage("commitments")}
-              className="text-left text-[11px] font-semibold text-[#154be2] hover:underline cursor-pointer"
-            >
-              + Input target komitmen mingguan
-            </button>
-          )}
-        </div>
-
-        <div className="bg-white rounded-2xl border border-[#e6e7f7] p-5 flex flex-col justify-between gap-2">
-          <span className="text-xs font-semibold text-[#646987]">
-            Sisa Idle (Carryover - POG)
-          </span>
-          <div
-            className={`text-2xl font-bold font-mono tabular-nums ${
-              kpiSummary.idleKg < 0 ? "text-rose-600" : "text-amber-700"
-            }`}
-          >
-            {fmtMetric(kpiSummary.idleKg, localUseMt)}
-          </div>
-          <p className="text-[11px] text-[#646987] font-medium">
-            {kpiSummary.idleKg < 0
-              ? "Penjualan melampaui saldo carryover"
-              : "Stok carryover tidak bergerak"}
-          </p>
-        </div>
-      </div>
-
       {/* Transparency notice when monthly-only rows exist */}
       {kpiSummary.monthlyOnlyLotsCount > 0 && (
-        <div className="rounded-2xl bg-amber-50/70 border border-amber-200 px-4 py-3 flex items-center gap-2.5 text-xs text-amber-900">
-          <span className="material-symbols-outlined text-amber-600 text-[18px] shrink-0">
+        <div className="rounded-2xl bg-amber-50/70 border border-amber-200 px-3.5 sm:px-4 py-3 flex items-start sm:items-center gap-2.5 text-xs text-amber-900">
+          <span className="material-symbols-outlined text-amber-600 text-[18px] shrink-0 mt-0.5 sm:mt-0">
             info
           </span>
           <span>
@@ -1861,119 +1786,121 @@ export default function WeeklyMonitoringTab({
         </div>
       )}
 
-      {/* Section A: 4-Week Actual vs Komitmen Grid & Chart */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        {/* Left: 4 Weekly Cards (Actual & Komitmen only, clickable week selectors) */}
-        <div className="xl:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          {weeklyCardsData.map((wk) => {
-            const isSelected = selectedWeek === wk.weekKey;
-            const isCurrentActiveWeek =
-              activeMonthKey === effectiveInputMonthKey && wk.weekKey === effectiveInputWeekKey;
+      {/* Section A: KPI Summary (Left) & Komitmen vs Actual Chart (Right) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+        {/* Left: 4 KPI Cards (2x2 Grid) */}
+        <div className="xl:col-span-5 grid grid-cols-2 gap-2.5 sm:gap-3.5">
+          <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3.5 sm:p-4 flex flex-col justify-between gap-1.5 sm:gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] sm:text-xs font-semibold text-[#646987] truncate">
+                Check-In ({selectedWeek === "all" ? "W1–W4" : selectedWeek.toUpperCase()})
+              </span>
+              <span className="font-mono tabular-nums text-[11px] sm:text-xs font-bold text-[#154be2] shrink-0">
+                {kpiSummary.completionPct}%
+              </span>
+            </div>
+            <div className="text-lg sm:text-xl font-bold text-[#181a2c] font-mono tabular-nums leading-tight truncate">
+              {kpiSummary.visitedKiosks} / {kpiSummary.totalKiosks}
+            </div>
+            <div className="space-y-1.5">
+              <div className="h-1.5 w-full bg-[#eef0fb] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#154be2] rounded-full transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(0, kpiSummary.completionPct))}%` }}
+                />
+              </div>
+              <p className="text-[10px] sm:text-[11px] text-[#646987] font-medium tabular-nums truncate">
+                {kpiSummary.recordedHybrids > 0 || kpiSummary.recordedLots === 0
+                  ? `${kpiSummary.recordedHybrids} hybrid`
+                  : `${kpiSummary.recordedLots} lot`}{" "}
+                · {kpiSummary.unvisitedKiosks} belum
+              </p>
+            </div>
+          </div>
 
-            return (
+          <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3.5 sm:p-4 flex flex-col justify-between gap-1.5 sm:gap-2 min-w-0">
+            <span className="text-[11px] sm:text-xs font-semibold text-[#646987] truncate">
+              Stock In ({selectedWeek === "all" ? "Bulan Ini" : selectedWeek.toUpperCase()})
+            </span>
+            <div className="text-lg sm:text-xl font-bold text-[#154be2] font-mono tabular-nums leading-tight truncate">
+              {fmtMetric(kpiSummary.stockInKg, localUseMt)}
+            </div>
+            <p className="text-[10px] sm:text-[11px] text-[#646987] font-medium truncate">
+              Penambahan stok tercatat
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3.5 sm:p-4 flex flex-col justify-between gap-1.5 sm:gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] sm:text-xs font-semibold text-[#646987] truncate">
+                POG / Actual ({selectedWeek === "all" ? "Bulan Ini" : selectedWeek.toUpperCase()})
+              </span>
+              {kpiSummary.commitmentKg > 0 && (
+                <span
+                  className={`font-mono tabular-nums text-[10px] sm:text-xs font-bold shrink-0 ${
+                    kpiSummary.commitmentAchPct >= 100
+                      ? "text-emerald-700"
+                      : kpiSummary.commitmentAchPct >= 60
+                        ? "text-[#154be2]"
+                        : "text-amber-700"
+                  }`}
+                >
+                  {kpiSummary.commitmentAchPct}%
+                </span>
+              )}
+            </div>
+            <div className="text-lg sm:text-xl font-bold text-emerald-700 font-mono tabular-nums leading-tight truncate">
+              {fmtMetric(kpiSummary.effectiveActualKg, localUseMt)}
+            </div>
+            {kpiSummary.commitmentKg > 0 ? (
+              <p className="text-[10px] sm:text-[11px] text-[#646987] font-medium font-mono tabular-nums truncate">
+                Target: {fmtMetric(kpiSummary.commitmentKg, localUseMt)}
+              </p>
+            ) : (
               <button
-                key={wk.weekKey}
                 type="button"
-                onClick={() =>
-                  setSelectedWeek((prev) => (prev === wk.weekKey ? "all" : wk.weekKey))
-                }
-                className={`text-left rounded-2xl p-4 border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
-                  isSelected
-                    ? "bg-[#eef2ff]/60 border-[#154be2] ring-1 ring-[#154be2]"
-                    : "bg-white border-[#e6e7f7] hover:border-[#b9c5f8]"
-                }`}
+                onClick={() => setActiveSubPage("commitments")}
+                className="text-left text-[10px] sm:text-[11px] font-semibold text-[#154be2] hover:underline cursor-pointer truncate"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-bold text-[#181a2c]">
-                        {wk.weekLabel}
-                      </span>
-                      {isCurrentActiveWeek && (
-                        <span className="text-[11px] font-semibold text-[#154be2]">
-                          · Berjalan
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-[#646987] font-mono tabular-nums mt-0.5">
-                      {wk.rangeLabel}
-                      {wk.daysCount > 0 ? ` (${wk.daysCount} hr)` : ""}
-                    </p>
-                  </div>
-                  <span
-                    className={`text-xs font-bold font-mono tabular-nums ${
-                      wk.commitmentAchPct >= 100
-                        ? "text-emerald-700"
-                        : wk.commitmentAchPct >= 60
-                          ? "text-[#154be2]"
-                          : wk.commitmentAchPct > 0
-                            ? "text-amber-700"
-                            : "text-[#646987]"
-                    }`}
-                  >
-                    {wk.commitmentAchPct}%
-                  </span>
-                </div>
-
-                <div className="h-1.5 w-full rounded-full bg-[#eef0fb] overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      wk.commitmentAchPct >= 100 ? "bg-emerald-600" : "bg-[#154be2]"
-                    }`}
-                    style={{ width: `${Math.min(100, Math.max(0, wk.commitmentAchPct))}%` }}
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-[#f0f1fa] text-xs">
-                  <div>
-                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#8E94B7]">
-                      Komitmen
-                    </span>
-                    <span className="font-mono tabular-nums font-bold text-[#181a2c]">
-                      {formatOverviewVal(wk.commitmentKg, localUseMt).valueStr}{" "}
-                      <span className="text-[10px] font-semibold text-[#646987]">
-                        {unitLabel}
-                      </span>
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#8E94B7]">
-                      Actual
-                    </span>
-                    <span
-                      className={`font-mono tabular-nums font-bold ${
-                        wk.commitmentAchPct >= 100
-                          ? "text-emerald-700"
-                          : "text-[#154be2]"
-                      }`}
-                    >
-                      {formatOverviewVal(wk.effectiveActualKg, localUseMt).valueStr}{" "}
-                      <span className="text-[10px] font-semibold opacity-75">
-                        {unitLabel}
-                      </span>
-                    </span>
-                  </div>
-                </div>
+                + Input komitmen
               </button>
-            );
-          })}
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#e6e7f7] p-3.5 sm:p-4 flex flex-col justify-between gap-1.5 sm:gap-2 min-w-0">
+            <span className="text-[11px] sm:text-xs font-semibold text-[#646987] truncate">
+              Sisa Idle (Carryover - POG)
+            </span>
+            <div
+              className={`text-lg sm:text-xl font-bold font-mono tabular-nums leading-tight truncate ${
+                kpiSummary.idleKg < 0 ? "text-rose-600" : "text-amber-700"
+              }`}
+            >
+              {fmtMetric(kpiSummary.idleKg, localUseMt)}
+            </div>
+            <p className="text-[10px] sm:text-[11px] text-[#646987] font-medium truncate">
+              {kpiSummary.idleKg < 0
+                ? "Melampaui saldo carryover"
+                : "Carryover tidak bergerak"}
+            </p>
+          </div>
         </div>
 
         {/* Right: Recharts Komitmen vs Actual */}
-        <div className="xl:col-span-7 bg-white rounded-2xl border border-[#e6e7f7] p-5 flex flex-col justify-between gap-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#f0f1fa]">
+        <div className="xl:col-span-7 bg-white rounded-2xl border border-[#e6e7f7] p-3.5 sm:p-5 flex flex-col justify-between gap-3 sm:gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 sm:pb-3 border-b border-[#f0f1fa]">
             <div>
               <h2 className="text-sm font-bold text-[#181a2c]">
                 Komitmen vs Actual Mingguan ({activeMonthLabel})
               </h2>
-              <p className="text-xs text-[#646987] mt-0.5">
+              <p className="text-[11px] sm:text-xs text-[#646987] mt-0.5">
                 Perbandingan target komitmen dan actual W1 hingga W4 ({unitLabel})
               </p>
             </div>
           </div>
 
           {!hasAnyCommitmentAcrossMonth && !hasAnyWeeklyAcrossMonth ? (
-            <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center text-center px-4 py-8">
+            <div className="flex-1 min-h-[200px] sm:min-h-[220px] flex flex-col items-center justify-center text-center px-4 py-6 sm:py-8">
               <span className="material-symbols-outlined text-[32px] text-[#8E94B7] mb-2">
                 target
               </span>
@@ -1992,11 +1919,11 @@ export default function WeeklyMonitoringTab({
               </button>
             </div>
           ) : (
-            <div className="h-64 w-full">
+            <div className="h-52 sm:h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={weeklyCardsData}
-                  margin={{ top: 10, right: 12, left: -12, bottom: 0 }}
+                  margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
                 >
                   <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="#e6e7f7" />
                   <XAxis
@@ -2047,13 +1974,13 @@ export default function WeeklyMonitoringTab({
 
       {/* Section B: Rekap Kepatuhan Kunjungan per PIC / Sales */}
       <div className="bg-white rounded-2xl border border-[#e6e7f7] overflow-clip">
-        <div className="px-5 py-4 border-b border-[#f0f1fa] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#f0f1fa] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-[#181a2c]">
               Rekap Kunjungan & Kepatuhan Tim Sales
             </h2>
-            <p className="text-xs text-[#646987] mt-0.5">
-              Klik baris PIC untuk memfilter rincian kios dan lot di bawah
+            <p className="text-[11px] sm:text-xs text-[#646987] mt-0.5">
+              Tap/klik PIC untuk memfilter rincian kios dan lot di bawah
             </p>
           </div>
           {selectedPicFilter !== "All" && (
@@ -2067,7 +1994,109 @@ export default function WeeklyMonitoringTab({
           )}
         </div>
 
-        <StickyHorizontalScroll>
+        {/* Mobile Card View (< md) */}
+        <div className="md:hidden divide-y divide-[#f0f1fa]">
+          {picComplianceRows.length === 0 ? (
+            <div className="px-4 py-8 text-center text-xs text-[#646987]">
+              Tidak ada data tim yang sesuai filter saat ini.
+            </div>
+          ) : (
+            picComplianceRows.map((row) => {
+              const pct =
+                row.targetKiosks > 0
+                  ? Math.round((row.uniqueVisited / row.targetKiosks) * 100)
+                  : 0;
+              const isActivePic = selectedPicFilter === row.pic;
+              return (
+                <button
+                  key={`mob-pic-${row.pic}`}
+                  type="button"
+                  onClick={() =>
+                    setSelectedPicFilter((prev) => (prev === row.pic ? "All" : row.pic))
+                  }
+                  className={`w-full text-left p-3.5 space-y-2.5 transition-colors cursor-pointer ${
+                    isActivePic ? "bg-[#eef2ff]/60" : "hover:bg-[#fbfaff]"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#181a2c] truncate">
+                        {row.pic}
+                      </div>
+                      <div className="text-[11px] text-[#646987] mt-0.5 truncate">
+                        {row.area} · Target {row.targetKiosks} kios
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 font-mono tabular-nums">
+                      <span
+                        className={`text-xs font-bold ${
+                          pct >= 80
+                            ? "text-emerald-700"
+                            : pct > 0
+                              ? "text-amber-700"
+                              : "text-rose-600"
+                        }`}
+                      >
+                        {row.uniqueVisited}/{row.targetKiosks} ({pct}%)
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5 bg-[#fbfaff] border border-[#eceefe] rounded-xl p-2 text-center font-mono tabular-nums">
+                    {WEEK_KEYS.map((wk) => {
+                      const vis = row.wVisited[wk];
+                      const wPct =
+                        row.targetKiosks > 0
+                          ? Math.round((vis / row.targetKiosks) * 100)
+                          : 0;
+                      return (
+                        <div key={`mob-pic-${row.pic}-${wk}`} className="min-w-0">
+                          <div className="text-[9.5px] font-sans font-bold text-[#8E94B7]">
+                            {wk.toUpperCase()}
+                          </div>
+                          <div
+                            className={`text-[11px] font-bold ${
+                              vis === 0
+                                ? "text-[#8E94B7]"
+                                : wPct >= 80
+                                  ? "text-emerald-700"
+                                  : "text-[#154be2]"
+                            }`}
+                          >
+                            {vis}/{row.targetKiosks}
+                          </div>
+                          {row.wPogKg[wk] > 0 && (
+                            <div className="text-[9px] text-[#646987] truncate">
+                              -{formatOverviewVal(row.wPogKg[wk], localUseMt).valueStr}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                    <span className="text-[#646987]">
+                      IN:{" "}
+                      <strong className="text-[#154be2]">
+                        +{formatOverviewVal(row.totalInKg, localUseMt).valueStr} {unitLabel}
+                      </strong>
+                    </span>
+                    <span className="text-[#646987]">
+                      POG:{" "}
+                      <strong className="text-emerald-700">
+                        -{formatOverviewVal(row.totalPogKg, localUseMt).valueStr} {unitLabel}
+                      </strong>
+                    </span>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View (md+) */}
+        <StickyHorizontalScroll className="hidden md:block">
           <table className="w-full text-left border-collapse min-w-[780px]">
             <thead>
               <tr className="bg-[#fbfaff] border-b border-[#f0f1fa] text-[11px] font-bold text-[#646987]">
@@ -2172,12 +2201,12 @@ export default function WeeklyMonitoringTab({
 
       {/* Section B2: Pencapaian Komitmen Mingguan per Area & Hybrid */}
       <div className="bg-white rounded-2xl border border-[#e6e7f7] overflow-clip">
-        <div className="px-5 py-4 border-b border-[#f0f1fa] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#f0f1fa] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
             <h2 className="text-sm font-bold text-[#181a2c]">
               Komitmen vs Actual Per Area & Hybrid ({activeMonthLabel})
             </h2>
-            <p className="text-xs text-[#646987] mt-0.5 tabular-nums">
+            <p className="text-[11px] sm:text-xs text-[#646987] mt-0.5 tabular-nums">
               {activeMonthCommitments.length > 0
                 ? `${activeMonthCommitments.length} baris target komitmen aktif · Satuan ${unitLabel}`
                 : `Belum ada target komitmen tercatat untuk bulan ${activeMonthLabel}`}
@@ -2186,7 +2215,7 @@ export default function WeeklyMonitoringTab({
           <button
             type="button"
             onClick={() => setActiveSubPage("commitments")}
-            className="h-8 px-3.5 rounded-xl bg-[#f4f2ff] hover:bg-[#e6e7ff] text-[#154be2] text-xs font-semibold inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="h-9 sm:h-8 px-3.5 rounded-xl bg-[#f4f2ff] hover:bg-[#e6e7ff] text-[#154be2] text-xs font-semibold inline-flex items-center justify-center gap-1.5 self-start sm:self-auto whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <span className="material-symbols-outlined text-[15px]">edit_note</span>
             {activeMonthCommitments.length > 0 ? "Kelola / Input Komitmen" : "Input Komitmen"}
@@ -2194,148 +2223,440 @@ export default function WeeklyMonitoringTab({
         </div>
 
         {activeMonthCommitments.length > 0 && (
-          <StickyHorizontalScroll>
-            <table className="w-full text-left border-collapse min-w-[920px] text-xs">
-              <thead>
-                <tr className="bg-[#fbfaff] border-b border-[#f0f1fa] text-[11px] font-bold text-[#646987]">
-                  <th className="px-5 py-3">Area</th>
-                  <th className="px-3 py-3">Hybrid & Crops</th>
-                  {WEEK_KEYS.map((wk) => (
-                    <th key={wk} className="px-3 py-3 text-right">
-                      {wk.toUpperCase()} (Komit / Act)
-                    </th>
-                  ))}
-                  <th className="px-3 py-3 text-right">Total Komit</th>
-                  <th className="px-3 py-3 text-right">Total Actual</th>
-                  <th className="px-5 py-3 text-right">Pencapaian</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#f0f1fa]">
-                {activeMonthCommitments.map((c) => {
-                  const totC = c.w1 + c.w2 + c.w3 + c.w4;
-                  const totA = c.actual_w1 + c.actual_w2 + c.actual_w3 + c.actual_w4;
-                  const ach = totC > 0 ? Math.round((totA / totC) * 100) : 0;
-                  return (
-                    <tr key={c.doc_id} className="h-11 hover:bg-[#fbfaff] transition-colors">
-                      <td className="px-5 py-2.5 font-semibold text-[#181a2c] whitespace-nowrap">
-                        {c.area}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <span className="font-bold text-[#181a2c]">{c.hybrid_name}</span>
-                        <span className="text-[#646987] ml-1.5">· {c.crop_type}</span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                        <span className="text-[#434655]">{formatOverviewVal(c.w1, localUseMt).valueStr}</span>
-                        <span className="text-[#8E94B7]"> / </span>
-                        <span className="font-semibold text-emerald-700">
-                          {formatOverviewVal(c.actual_w1, localUseMt).valueStr}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                        <span className="text-[#434655]">{formatOverviewVal(c.w2, localUseMt).valueStr}</span>
-                        <span className="text-[#8E94B7]"> / </span>
-                        <span className="font-semibold text-emerald-700">
-                          {formatOverviewVal(c.actual_w2, localUseMt).valueStr}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                        <span className="text-[#434655]">{formatOverviewVal(c.w3, localUseMt).valueStr}</span>
-                        <span className="text-[#8E94B7]"> / </span>
-                        <span className="font-semibold text-emerald-700">
-                          {formatOverviewVal(c.actual_w3, localUseMt).valueStr}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                        <span className="text-[#434655]">{formatOverviewVal(c.w4, localUseMt).valueStr}</span>
-                        <span className="text-[#8E94B7]"> / </span>
-                        <span className="font-semibold text-emerald-700">
-                          {formatOverviewVal(c.actual_w4, localUseMt).valueStr}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold text-[#154be2]">
-                        {formatOverviewVal(totC, localUseMt).valueStr}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-emerald-700">
-                        {formatOverviewVal(totA, localUseMt).valueStr}
-                      </td>
-                      <td className="px-5 py-2.5 text-right font-mono tabular-nums font-bold">
-                        <span
-                          className={
-                            ach >= 100
-                              ? "text-emerald-700"
-                              : ach >= 60
-                                ? "text-[#154be2]"
-                                : "text-amber-700"
-                          }
-                        >
-                          {ach}%
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </StickyHorizontalScroll>
+          <>
+            {/* Mobile Card View (< md) */}
+            <div className="md:hidden divide-y divide-[#f0f1fa]">
+              {activeMonthCommitments.map((c) => {
+                const totC = c.w1 + c.w2 + c.w3 + c.w4;
+                const totA = c.actual_w1 + c.actual_w2 + c.actual_w3 + c.actual_w4;
+                const ach = totC > 0 ? Math.round((totA / totC) * 100) : 0;
+                const weekPairs = [
+                  { wk: "W1", commit: c.w1, act: c.actual_w1 },
+                  { wk: "W2", commit: c.w2, act: c.actual_w2 },
+                  { wk: "W3", commit: c.w3, act: c.actual_w3 },
+                  { wk: "W4", commit: c.w4, act: c.actual_w4 },
+                ];
+                return (
+                  <div key={`mob-cmt-${c.doc_id}`} className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#181a2c] truncate">
+                          {c.hybrid_name}
+                        </div>
+                        <div className="text-[11px] text-[#646987] mt-0.5 truncate">
+                          {c.area} · {c.crop_type}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-xs font-mono tabular-nums font-bold shrink-0 ${
+                          ach >= 100
+                            ? "text-emerald-700"
+                            : ach >= 60
+                              ? "text-[#154be2]"
+                              : "text-amber-700"
+                        }`}
+                      >
+                        {ach}%
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1.5 bg-[#fbfaff] border border-[#eceefe] rounded-xl p-2 text-center font-mono tabular-nums">
+                      {weekPairs.map((wp) => (
+                        <div key={`mob-cmt-${c.doc_id}-${wp.wk}`} className="min-w-0">
+                          <div className="text-[9.5px] font-sans font-bold text-[#8E94B7]">
+                            {wp.wk}
+                          </div>
+                          <div className="text-[10.5px] font-bold text-emerald-700 truncate">
+                            {formatOverviewVal(wp.act, localUseMt).valueStr}
+                          </div>
+                          <div className="text-[9px] text-[#646987] truncate">
+                            /{formatOverviewVal(wp.commit, localUseMt).valueStr}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                      <span className="text-[#646987]">
+                        Target:{" "}
+                        <strong className="text-[#154be2]">
+                          {formatOverviewVal(totC, localUseMt).valueStr} {unitLabel}
+                        </strong>
+                      </span>
+                      <span className="text-[#646987]">
+                        Actual:{" "}
+                        <strong className="text-emerald-700">
+                          {formatOverviewVal(totA, localUseMt).valueStr} {unitLabel}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table View (md+) */}
+            <StickyHorizontalScroll className="hidden md:block">
+              <table className="w-full text-left border-collapse min-w-[920px] text-xs">
+                <thead>
+                  <tr className="bg-[#fbfaff] border-b border-[#f0f1fa] text-[11px] font-bold text-[#646987]">
+                    <th className="px-5 py-3">Area</th>
+                    <th className="px-3 py-3">Hybrid & Crops</th>
+                    {WEEK_KEYS.map((wk) => (
+                      <th key={wk} className="px-3 py-3 text-right">
+                        {wk.toUpperCase()} (Komit / Act)
+                      </th>
+                    ))}
+                    <th className="px-3 py-3 text-right">Total Komit</th>
+                    <th className="px-3 py-3 text-right">Total Actual</th>
+                    <th className="px-5 py-3 text-right">Pencapaian</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#f0f1fa]">
+                  {activeMonthCommitments.map((c) => {
+                    const totC = c.w1 + c.w2 + c.w3 + c.w4;
+                    const totA = c.actual_w1 + c.actual_w2 + c.actual_w3 + c.actual_w4;
+                    const ach = totC > 0 ? Math.round((totA / totC) * 100) : 0;
+                    return (
+                      <tr key={c.doc_id} className="h-11 hover:bg-[#fbfaff] transition-colors">
+                        <td className="px-5 py-2.5 font-semibold text-[#181a2c] whitespace-nowrap">
+                          {c.area}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <span className="font-bold text-[#181a2c]">{c.hybrid_name}</span>
+                          <span className="text-[#646987] ml-1.5">· {c.crop_type}</span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          <span className="text-[#434655]">{formatOverviewVal(c.w1, localUseMt).valueStr}</span>
+                          <span className="text-[#8E94B7]"> / </span>
+                          <span className="font-semibold text-emerald-700">
+                            {formatOverviewVal(c.actual_w1, localUseMt).valueStr}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          <span className="text-[#434655]">{formatOverviewVal(c.w2, localUseMt).valueStr}</span>
+                          <span className="text-[#8E94B7]"> / </span>
+                          <span className="font-semibold text-emerald-700">
+                            {formatOverviewVal(c.actual_w2, localUseMt).valueStr}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          <span className="text-[#434655]">{formatOverviewVal(c.w3, localUseMt).valueStr}</span>
+                          <span className="text-[#8E94B7]"> / </span>
+                          <span className="font-semibold text-emerald-700">
+                            {formatOverviewVal(c.actual_w3, localUseMt).valueStr}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          <span className="text-[#434655]">{formatOverviewVal(c.w4, localUseMt).valueStr}</span>
+                          <span className="text-[#8E94B7]"> / </span>
+                          <span className="font-semibold text-emerald-700">
+                            {formatOverviewVal(c.actual_w4, localUseMt).valueStr}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold text-[#154be2]">
+                          {formatOverviewVal(totC, localUseMt).valueStr}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-emerald-700">
+                          {formatOverviewVal(totA, localUseMt).valueStr}
+                        </td>
+                        <td className="px-5 py-2.5 text-right font-mono tabular-nums font-bold">
+                          <span
+                            className={
+                              ach >= 100
+                                ? "text-emerald-700"
+                                : ach >= 60
+                                  ? "text-[#154be2]"
+                                  : "text-amber-700"
+                            }
+                          >
+                            {ach}%
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </StickyHorizontalScroll>
+          </>
         )}
       </div>
 
       {/* Section C: Partner / Kios, Hybrid (No Lot) & Lot Weekly Matrix */}
       <div className="bg-white rounded-2xl border border-[#e6e7f7] overflow-clip">
-        <div className="px-5 py-4 border-b border-[#f0f1fa] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#f0f1fa] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
           <div>
             <h2 className="text-sm font-bold text-[#181a2c]">
               Matriks Monitoring Per Minggu ({activeMonthLabel})
             </h2>
-            <p className="text-xs text-[#646987] mt-0.5 tabular-nums">
+            <p className="text-[11px] sm:text-xs text-[#646987] mt-0.5 tabular-nums">
               {viewMode === "kiosk"
-                ? `${displayedKiosks.length} Kios ditampilkan · Klik baris untuk rincian per Hybrid (tanpa Lot)`
+                ? `${displayedKiosks.length} Kios ditampilkan · Tap untuk rincian per Hybrid`
                 : viewMode === "hybrid"
-                  ? `${displayedHybrids.length} Laporan Mitra + Hybrid (W1–W4 tanpa Lot) & status rekonsiliasi akhir bulan`
+                  ? `${displayedHybrids.length} Laporan Mitra + Hybrid (W1–W4) & status rekonsiliasi`
                   : `${displayedLots.length} Lot akhir bulan ditampilkan`}
             </p>
           </div>
 
-          <div className="inline-flex flex-wrap items-center p-1 bg-[#f4f2ff] rounded-xl self-start sm:self-auto gap-0.5">
+          <div className="grid grid-cols-3 sm:inline-flex items-center p-1 bg-[#f4f2ff] rounded-xl w-full sm:w-auto gap-1 sm:gap-0.5">
             <button
               type="button"
               onClick={() => setViewMode("kiosk")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap min-w-0 flex items-center justify-center cursor-pointer ${
                 viewMode === "kiosk"
                   ? "bg-white text-[#154be2] shadow-sm"
                   : "text-[#646987] hover:text-[#181a2c]"
               }`}
             >
-              Per Kios / Partner
+              <span className="sm:hidden">Per Kios</span>
+              <span className="hidden sm:inline">Per Kios / Partner</span>
             </button>
             <button
               type="button"
               onClick={() => setViewMode("hybrid")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap min-w-0 flex items-center justify-center cursor-pointer ${
                 viewMode === "hybrid"
                   ? "bg-white text-[#154be2] shadow-sm"
                   : "text-[#646987] hover:text-[#181a2c]"
               }`}
             >
-              Per Hybrid (Mingguan)
+              <span className="sm:hidden">Per Hybrid</span>
+              <span className="hidden sm:inline">Per Hybrid (Mingguan)</span>
             </button>
             <button
               type="button"
               onClick={() => setViewMode("lot")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap min-w-0 flex items-center justify-center cursor-pointer ${
                 viewMode === "lot"
                   ? "bg-white text-[#154be2] shadow-sm"
                   : "text-[#646987] hover:text-[#181a2c]"
               }`}
             >
-              Detail Per Lot (Akhir Bln)
+              <span className="sm:hidden">Per Lot</span>
+              <span className="hidden sm:inline">Detail Per Lot (Akhir Bln)</span>
             </button>
           </div>
         </div>
 
         {viewMode === "kiosk" ? (
-          <StickyHorizontalScroll>
-            <table className="w-full text-left border-collapse min-w-[980px]">
+          <>
+            {/* Mobile Card List: Per Kios (< md) */}
+            <div className="md:hidden divide-y divide-[#f0f1fa]">
+              {displayedKiosks.length === 0 ? (
+                <div className="px-4 py-10 text-center text-xs text-[#646987]">
+                  Tidak ada kios yang cocok dengan filter yang dipilih.
+                </div>
+              ) : (
+                displayedKiosks.map((k) => {
+                  const isExpanded = !!expandedKiosks[k.partnerKey];
+                  const canExpand = k.hybrids.length > 0 || k.lots.length > 0;
+                  return (
+                    <div key={`mob-kiosk-${k.partnerKey}`} className="bg-white">
+                      <div
+                        onClick={() => canExpand && toggleKioskExpand(k.partnerKey)}
+                        className={`p-3.5 space-y-2.5 ${canExpand ? "cursor-pointer active:bg-[#fbfaff]" : ""}`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                            {canExpand && (
+                              <span className="material-symbols-outlined text-[18px] text-[#154be2] mt-0.5 shrink-0">
+                                {isExpanded ? "keyboard_arrow_down" : "keyboard_arrow_right"}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-[#181a2c] leading-snug break-words">
+                                {k.kiosk}
+                              </div>
+                              <div className="text-[11px] text-[#646987] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                <span>{k.category}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate max-w-[120px]">{k.pic}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums">
+                                  {k.hybridCount} hyb / {k.lotCount} lot
+                                </span>
+                              </div>
+                              {k.mismatchHybridCount > 0 && (
+                                <div className="mt-1 text-[10.5px] font-bold text-rose-600">
+                                  {k.mismatchHybridCount} Hybrid Selisih
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {onSelectPartnerForInput && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleJumpToInput(k.kiosk);
+                              }}
+                              className="h-9 px-3 rounded-xl border border-[#e2e8f0] hover:border-[#154be2] text-[#154be2] bg-[#fbfaff] text-xs font-semibold shrink-0 cursor-pointer"
+                            >
+                              Input
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5 bg-[#fbfaff] border border-[#eceefe] rounded-xl p-2 text-center font-mono tabular-nums">
+                          {WEEK_KEYS.map((wk) => {
+                            const kw = k.weeks[wk];
+                            return (
+                              <div
+                                key={`mob-k-${k.partnerKey}-${wk}`}
+                                className={`min-w-0 rounded-lg py-0.5 ${
+                                  selectedWeek === wk ? "bg-[#eef2ff]" : ""
+                                }`}
+                              >
+                                <div className="text-[9.5px] font-sans font-bold text-[#8E94B7]">
+                                  {wk.toUpperCase()}
+                                </div>
+                                {kw.visited ? (
+                                  <>
+                                    <div className="text-[10px] font-bold text-[#154be2] truncate">
+                                      +{formatOverviewVal(kw.inKg, localUseMt).valueStr}
+                                    </div>
+                                    <div className="text-[10px] font-bold text-emerald-700 truncate">
+                                      -{formatOverviewVal(kw.pogKg, localUseMt).valueStr}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="text-[10px] text-[#8E94B7] py-1">-</div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-[#f0f1fa] text-[10.5px] font-mono tabular-nums">
+                          <div className="min-w-0">
+                            <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                              Opening
+                            </span>
+                            <span className="font-semibold text-[#434655] block truncate">
+                              {formatOverviewVal(k.monthOpeningKg, localUseMt).valueStr}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                              Total IN
+                            </span>
+                            <span className="font-semibold text-[#154be2] block truncate">
+                              +{formatOverviewVal(k.totalInKg, localUseMt).valueStr}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                              Total POG
+                            </span>
+                            <span className="font-bold text-emerald-700 block truncate">
+                              -{formatOverviewVal(k.totalPogKg, localUseMt).valueStr}
+                            </span>
+                          </div>
+                          <div className="min-w-0 text-right">
+                            <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                              Real Stock
+                            </span>
+                            <span className="font-bold text-[#181a2c] block truncate">
+                              {formatOverviewVal(k.endingKg, localUseMt).valueStr} {unitLabel}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {isExpanded && k.hybrids.length > 0 && (
+                        <div className="bg-[#fbfaff] px-3.5 pb-3.5 pt-1 space-y-2 border-t border-[#f0f1fa]">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#646987] pt-1">
+                            Rincian Per Hybrid ({k.hybrids.length})
+                          </div>
+                          {k.hybrids.map((hyb) => {
+                            const rec = hyb.reconciliation;
+                            return (
+                              <div
+                                key={`mob-k-hyb-${hyb.pairKey}`}
+                                className="bg-white rounded-xl border border-[#e6e7f7] p-2.5 space-y-2"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-[#181a2c] truncate">
+                                      {hyb.hybridName}
+                                    </div>
+                                    <div className="text-[10.5px] text-[#646987]">
+                                      {hyb.crops} · {hyb.lotCount} lot
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                                      rec.status === "reconciled"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : rec.status === "mismatch"
+                                          ? "bg-rose-100 text-rose-800"
+                                          : rec.status === "open"
+                                            ? "bg-blue-100 text-blue-800"
+                                            : "bg-slate-100 text-slate-600"
+                                    }`}
+                                  >
+                                    {rec.status === "reconciled"
+                                      ? "Reconciled"
+                                      : rec.status === "mismatch"
+                                        ? `Selisih ${rec.selisihLotKg > 0 ? "+" : ""}${rec.selisihLotKg} Kg`
+                                        : rec.status === "open"
+                                          ? "Open"
+                                          : "Belum Mingguan"}
+                                  </span>
+                                </div>
+
+                                <div className="grid grid-cols-4 gap-1 text-center font-mono tabular-nums bg-[#fbfaff] rounded-lg p-1.5">
+                                  {WEEK_KEYS.map((wk) => {
+                                    const hw = hyb.weeks[wk];
+                                    return (
+                                      <div key={`mob-kh-${hyb.pairKey}-${wk}`} className="min-w-0">
+                                        <div className="text-[9px] font-sans font-bold text-[#8E94B7]">
+                                          {wk.toUpperCase()}
+                                        </div>
+                                        {hw.hasData ? (
+                                          <div className="text-[9.5px] leading-tight">
+                                            <div className="text-[#154be2] font-semibold truncate">
+                                              +{formatOverviewVal(hw.inKg, localUseMt).valueStr}
+                                            </div>
+                                            <div className="text-emerald-700 font-semibold truncate">
+                                              -{formatOverviewVal(hw.pogKg, localUseMt).valueStr}
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <div className="text-[10px] text-[#8E94B7]">-</div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="flex items-center justify-between text-[10.5px] font-mono tabular-nums text-[#646987]">
+                                  <span>
+                                    Open: {formatOverviewVal(hyb.monthOpeningKg, localUseMt).valueStr}
+                                  </span>
+                                  <span>
+                                    Stock:{" "}
+                                    <strong className="text-[#181a2c]">
+                                      {formatOverviewVal(hyb.endingKg, localUseMt).valueStr} {unitLabel}
+                                    </strong>
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Table: Per Kios (md+) */}
+            <StickyHorizontalScroll className="hidden md:block">
+              <table className="w-full text-left border-collapse min-w-[980px]">
               <thead>
                 <tr className="bg-[#fbfaff] border-b border-[#f0f1fa] text-[11px] font-bold text-[#646987]">
                   <th className="sticky left-0 z-10 bg-[#fbfaff] px-5 py-3 border-r border-[#f0f1fa] min-w-[230px]">
@@ -2573,55 +2894,403 @@ export default function WeeklyMonitoringTab({
               </tbody>
             </table>
           </StickyHorizontalScroll>
+          </>
         ) : viewMode === "hybrid" ? (
-          <StickyHorizontalScroll>
-            <table className="w-full text-left border-collapse min-w-[1100px]">
-              <thead>
-                <tr className="bg-[#fbfaff] border-b border-[#f0f1fa] text-[11px] font-bold text-[#646987]">
-                  <th className="sticky left-0 z-10 bg-[#fbfaff] px-5 py-3 border-r border-[#f0f1fa] min-w-[190px]">
-                    Hybrid & Crop
-                  </th>
-                  <th className="px-3 py-3">Partner / Kios</th>
-                  <th className="px-3 py-3">PIC</th>
-                  <th className="px-3 py-3 text-right">Opening ({unitLabel})</th>
-                  {WEEK_KEYS.map((wk) => (
-                    <th key={wk} className="px-3 py-3 text-center">
-                      {wk.toUpperCase()} (IN / POG)
-                    </th>
-                  ))}
-                  <th className="px-3 py-3 text-right">Mingguan IN/POG</th>
-                  <th className="px-3 py-3 text-right">Lot Akhir Bln</th>
-                  <th className="px-3 py-3 text-center">Status Rekonsiliasi</th>
-                  <th className="px-4 py-3 text-right">Real Stock</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#f0f1fa] text-xs">
-                {displayedHybrids.length === 0 ? (
-                  <tr>
-                    <td colSpan={12} className="px-5 py-10 text-center text-[#646987]">
-                      Tidak ada laporan Mitra + Hybrid yang cocok dengan filter saat ini.
-                    </td>
-                  </tr>
-                ) : (
-                  displayedHybrids.map((hyb) => {
-                    const rec = hyb.reconciliation;
-                    return (
-                      <tr key={hyb.pairKey} className="h-11 hover:bg-[#fbfaff] transition-colors">
-                        <td className="sticky left-0 z-10 bg-white px-5 py-2.5 border-r border-[#f0f1fa]">
-                          <div className="font-bold text-[#181a2c]">{hyb.hybridName}</div>
-                          <div className="text-[11px] text-[#646987]">
+          <>
+            {/* Mobile Card List: Per Hybrid (< md) */}
+            <div className="md:hidden divide-y divide-[#f0f1fa]">
+              {displayedHybrids.length === 0 ? (
+                <div className="px-4 py-10 text-center text-xs text-[#646987]">
+                  Tidak ada laporan Mitra + Hybrid yang cocok dengan filter saat ini.
+                </div>
+              ) : (
+                displayedHybrids.map((hyb) => {
+                  const rec = hyb.reconciliation;
+                  return (
+                    <div key={`mob-hyb-${hyb.pairKey}`} className="p-3.5 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#181a2c] truncate">
+                            {hyb.hybridName}
+                          </div>
+                          <div className="text-[11px] text-[#646987] mt-0.5 truncate">
+                            {hyb.kiosk} · {hyb.pic}
+                          </div>
+                          <div className="text-[10.5px] text-[#8E94B7]">
                             {hyb.crops} · {hyb.lotCount} lot
+                          </div>
+                        </div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                            rec.status === "reconciled"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : rec.status === "mismatch"
+                                ? "bg-rose-100 text-rose-800"
+                                : rec.status === "open"
+                                  ? "bg-blue-100 text-blue-800"
+                                  : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {rec.status === "reconciled"
+                            ? "Reconciled"
+                            : rec.status === "mismatch"
+                              ? `Selisih ${rec.selisihLotKg > 0 ? "+" : ""}${rec.selisihLotKg} Kg`
+                              : rec.status === "open"
+                                ? "Open"
+                                : "Belum Mingguan"}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5 bg-[#fbfaff] border border-[#eceefe] rounded-xl p-2 text-center font-mono tabular-nums">
+                        {WEEK_KEYS.map((wk) => {
+                          const hw = hyb.weeks[wk];
+                          return (
+                            <div
+                              key={`mob-hyb-${hyb.pairKey}-${wk}`}
+                              className={`min-w-0 rounded-lg py-0.5 ${
+                                selectedWeek === wk ? "bg-[#eef2ff]" : ""
+                              }`}
+                            >
+                              <div className="text-[9.5px] font-sans font-bold text-[#8E94B7]">
+                                {wk.toUpperCase()}
+                              </div>
+                              {hw.hasData ? (
+                                <>
+                                  <div className="text-[10px] font-semibold text-[#154be2] truncate">
+                                    +{formatOverviewVal(hw.inKg, localUseMt).valueStr}
+                                  </div>
+                                  <div className="text-[10px] font-semibold text-emerald-700 truncate">
+                                    -{formatOverviewVal(hw.pogKg, localUseMt).valueStr}
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="text-[10px] text-[#8E94B7] py-1">-</div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-[#f0f1fa] text-[10.5px] font-mono tabular-nums">
+                        <div className="min-w-0">
+                          <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                            Opening
+                          </span>
+                          <span className="font-semibold text-[#434655] block truncate">
+                            {formatOverviewVal(hyb.monthOpeningKg, localUseMt).valueStr}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                            Mingguan
+                          </span>
+                          <span className="font-semibold block truncate">
+                            <span className="text-[#154be2]">
+                              +{formatOverviewVal(rec.weeklyInKg, localUseMt).valueStr}
+                            </span>
+                            {" / "}
+                            <span className="text-emerald-700">
+                              -{formatOverviewVal(rec.weeklyPogKg, localUseMt).valueStr}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="min-w-0 text-right">
+                          <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                            Real Stock
+                          </span>
+                          <span className="font-bold text-[#181a2c] block truncate">
+                            {formatOverviewVal(hyb.endingKg, localUseMt).valueStr} {unitLabel}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Table: Per Hybrid (md+) */}
+            <StickyHorizontalScroll className="hidden md:block">
+              <table className="w-full text-left border-collapse min-w-[1100px]">
+                <thead>
+                  <tr className="bg-[#fbfaff] border-b border-[#f0f1fa] text-[11px] font-bold text-[#646987]">
+                    <th className="sticky left-0 z-10 bg-[#fbfaff] px-5 py-3 border-r border-[#f0f1fa] min-w-[190px]">
+                      Hybrid & Crop
+                    </th>
+                    <th className="px-3 py-3">Partner / Kios</th>
+                    <th className="px-3 py-3">PIC</th>
+                    <th className="px-3 py-3 text-right">Opening ({unitLabel})</th>
+                    {WEEK_KEYS.map((wk) => (
+                      <th key={wk} className="px-3 py-3 text-center">
+                        {wk.toUpperCase()} (IN / POG)
+                      </th>
+                    ))}
+                    <th className="px-3 py-3 text-right">Mingguan IN/POG</th>
+                    <th className="px-3 py-3 text-right">Lot Akhir Bln</th>
+                    <th className="px-3 py-3 text-center">Status Rekonsiliasi</th>
+                    <th className="px-4 py-3 text-right">Real Stock</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#f0f1fa] text-xs">
+                  {displayedHybrids.length === 0 ? (
+                    <tr>
+                      <td colSpan={12} className="px-5 py-10 text-center text-[#646987]">
+                        Tidak ada laporan Mitra + Hybrid yang cocok dengan filter saat ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    displayedHybrids.map((hyb) => {
+                      const rec = hyb.reconciliation;
+                      return (
+                        <tr key={hyb.pairKey} className="h-11 hover:bg-[#fbfaff] transition-colors">
+                          <td className="sticky left-0 z-10 bg-white px-5 py-2.5 border-r border-[#f0f1fa]">
+                            <div className="font-bold text-[#181a2c]">{hyb.hybridName}</div>
+                            <div className="text-[11px] text-[#646987]">
+                              {hyb.crops} · {hyb.lotCount} lot
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 font-semibold text-[#181a2c]">
+                            {hyb.kiosk}
+                          </td>
+                          <td className="px-3 py-2.5 text-[#646987]">{hyb.pic}</td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#434655]">
+                            {formatOverviewVal(hyb.monthOpeningKg, localUseMt).valueStr}
+                          </td>
+                          {WEEK_KEYS.map((wk) => {
+                            const hw = hyb.weeks[wk];
+                            return (
+                              <td
+                                key={wk}
+                                className={`px-3 py-2.5 text-center font-mono tabular-nums ${
+                                  selectedWeek === wk ? "bg-[#eef2ff]/35" : ""
+                                }`}
+                              >
+                                {hw.hasData ? (
+                                  <div>
+                                    <div className="text-[10px] text-[#646987]">
+                                      {hw.visitDate ? fmtShortVisitDate(hw.visitDate) : "Input"}
+                                    </div>
+                                    <div className="font-semibold">
+                                      <span className="text-[#154be2]">
+                                        +{formatOverviewVal(hw.inKg, localUseMt).valueStr}
+                                      </span>
+                                      {" / "}
+                                      <span className="text-emerald-700">
+                                        -{formatOverviewVal(hw.pogKg, localUseMt).valueStr}
+                                      </span>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-[#8E94B7]">-</span>
+                                )}
+                              </td>
+                            );
+                          })}
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold">
+                            <span className="text-[#154be2]">
+                              +{formatOverviewVal(rec.weeklyInKg, localUseMt).valueStr}
+                            </span>
+                            {" / "}
+                            <span className="text-emerald-700">
+                              -{formatOverviewVal(rec.weeklyPogKg, localUseMt).valueStr}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold">
+                            <span className="text-[#154be2]">
+                              +{formatOverviewVal(rec.lotInKg, localUseMt).valueStr}
+                            </span>
+                            {" / "}
+                            <span className="text-emerald-700">
+                              -{formatOverviewVal(rec.lotPogKg, localUseMt).valueStr}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                rec.status === "reconciled"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : rec.status === "mismatch"
+                                    ? "bg-rose-100 text-rose-800"
+                                    : rec.status === "open"
+                                      ? "bg-blue-100 text-blue-800"
+                                      : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {rec.status === "reconciled"
+                                ? "Reconciled"
+                                : rec.status === "mismatch"
+                                  ? `Selisih ${rec.selisihLotKg > 0 ? "+" : ""}${rec.selisihLotKg} Kg`
+                                  : rec.status === "open"
+                                    ? "Open"
+                                    : "Belum Mingguan"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums font-bold text-[#181a2c]">
+                            {formatOverviewVal(hyb.endingKg, localUseMt).valueStr}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </StickyHorizontalScroll>
+          </>
+        ) : (
+          <>
+            {/* Mobile Card List: Per Lot (< md) */}
+            <div className="md:hidden divide-y divide-[#f0f1fa]">
+              {displayedLots.length === 0 ? (
+                <div className="px-4 py-10 text-center text-xs text-[#646987]">
+                  Tidak ada lot aktif yang cocok dengan filter saat ini.
+                </div>
+              ) : (
+                displayedLots.map((lot) => (
+                  <div key={`mob-lot-${lot.rowKey}`} className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono font-bold text-[#181a2c] truncate">
+                          {lot.lot}
+                        </div>
+                        <div className="text-[11px] font-semibold text-[#434655] truncate">
+                          {lot.hybrid} · Aging {lot.aging} bln
+                        </div>
+                        <div className="text-[10.5px] text-[#646987] truncate">
+                          {lot.kiosk} · {lot.pic}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 font-mono tabular-nums">
+                        <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                          Real Stock
+                        </span>
+                        <span className="text-xs font-bold text-[#181a2c]">
+                          {formatOverviewVal(lot.latestEndingKg, localUseMt).valueStr} {unitLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1.5 bg-[#fbfaff] border border-[#eceefe] rounded-xl p-2 text-center font-mono tabular-nums">
+                      {WEEK_KEYS.map((wk) => {
+                        const lw = lot.weeks[wk];
+                        return (
+                          <div
+                            key={`mob-lot-${lot.rowKey}-${wk}`}
+                            className={`min-w-0 rounded-lg py-0.5 ${
+                              selectedWeek === wk ? "bg-[#eef2ff]" : ""
+                            }`}
+                          >
+                            <div className="text-[9.5px] font-sans font-bold text-[#8E94B7]">
+                              {wk.toUpperCase()}
+                            </div>
+                            {lw.hasData ? (
+                              <>
+                                <div className="text-[10px] font-semibold text-[#154be2] truncate">
+                                  +{formatOverviewVal(lw.inKg, localUseMt).valueStr}
+                                </div>
+                                <div className="text-[10px] font-semibold text-emerald-700 truncate">
+                                  -{formatOverviewVal(lw.pogKg, localUseMt).valueStr}
+                                </div>
+                              </>
+                            ) : (
+                              <div className="text-[10px] text-[#8E94B7] py-1">-</div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-[#f0f1fa] text-[10.5px] font-mono tabular-nums">
+                      <div className="min-w-0">
+                        <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                          Open
+                        </span>
+                        <span className="font-semibold text-[#434655] block truncate">
+                          {formatOverviewVal(lot.monthOpeningKg, localUseMt).valueStr}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                          Total IN
+                        </span>
+                        <span className="font-semibold text-[#154be2] block truncate">
+                          +{formatOverviewVal(lot.totalWeeklyInKg, localUseMt).valueStr}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                          Total POG
+                        </span>
+                        <span className="font-bold text-emerald-700 block truncate">
+                          -{formatOverviewVal(lot.totalWeeklyPogKg, localUseMt).valueStr}
+                        </span>
+                      </div>
+                      <div className="min-w-0 text-right">
+                        <span className="block text-[9px] font-sans font-semibold text-[#8E94B7] uppercase">
+                          Idle Akhir
+                        </span>
+                        <span
+                          className={`font-semibold block truncate ${
+                            lot.latestIdleKg < 0 ? "text-rose-600" : "text-amber-700"
+                          }`}
+                        >
+                          {formatOverviewVal(lot.latestIdleKg, localUseMt).valueStr}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Desktop Table: Per Lot (md+) */}
+            <StickyHorizontalScroll className="hidden md:block">
+              <table className="w-full text-left border-collapse min-w-[1040px]">
+                <thead>
+                  <tr className="bg-[#fbfaff] border-b border-[#f0f1fa] text-[11px] font-bold text-[#646987]">
+                    <th className="sticky left-0 z-10 bg-[#fbfaff] px-5 py-3 border-r border-[#f0f1fa] min-w-[210px]">
+                      Nomor Lot & Hybrid
+                    </th>
+                    <th className="px-3 py-3">Partner / Kios</th>
+                    <th className="px-3 py-3">PIC</th>
+                    <th className="px-3 py-3 text-right">Opening ({unitLabel})</th>
+                    {WEEK_KEYS.map((wk) => (
+                      <th key={wk} className="px-3 py-3 text-center">
+                        {wk.toUpperCase()} (IN / POG)
+                      </th>
+                    ))}
+                    <th className="px-3 py-3 text-right">Total IN</th>
+                    <th className="px-3 py-3 text-right">Total POG</th>
+                    <th className="px-3 py-3 text-right">Idle Akhir</th>
+                    <th className="px-4 py-3 text-right">Real Stock</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#f0f1fa] text-xs">
+                  {displayedLots.length === 0 ? (
+                    <tr>
+                      <td colSpan={12} className="px-5 py-10 text-center text-[#646987]">
+                        Tidak ada lot aktif yang cocok dengan filter saat ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    displayedLots.map((lot) => (
+                      <tr key={lot.rowKey} className="h-11 hover:bg-[#fbfaff] transition-colors">
+                        <td className="sticky left-0 z-10 bg-white px-5 py-2.5 border-r border-[#f0f1fa]">
+                          <div className="font-mono font-bold text-[#181a2c]">
+                            {lot.lot}
+                          </div>
+                          <div className="text-[11px] text-[#646987] truncate max-w-[190px]">
+                            {lot.hybrid} · Aging {lot.aging} bln
                           </div>
                         </td>
                         <td className="px-3 py-2.5 font-semibold text-[#181a2c]">
-                          {hyb.kiosk}
+                          {lot.kiosk}
                         </td>
-                        <td className="px-3 py-2.5 text-[#646987]">{hyb.pic}</td>
+                        <td className="px-3 py-2.5 text-[#646987]">{lot.pic}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#434655]">
-                          {formatOverviewVal(hyb.monthOpeningKg, localUseMt).valueStr}
+                          {formatOverviewVal(lot.monthOpeningKg, localUseMt).valueStr}
                         </td>
                         {WEEK_KEYS.map((wk) => {
-                          const hw = hyb.weeks[wk];
+                          const lw = lot.weeks[wk];
                           return (
                             <td
                               key={wk}
@@ -2629,18 +3298,18 @@ export default function WeeklyMonitoringTab({
                                 selectedWeek === wk ? "bg-[#eef2ff]/35" : ""
                               }`}
                             >
-                              {hw.hasData ? (
+                              {lw.hasData ? (
                                 <div>
                                   <div className="text-[10px] text-[#646987]">
-                                    {hw.visitDate ? fmtShortVisitDate(hw.visitDate) : "Input"}
+                                    {lw.visitDate ? fmtShortVisitDate(lw.visitDate) : "Input"}
                                   </div>
                                   <div className="font-semibold">
                                     <span className="text-[#154be2]">
-                                      +{formatOverviewVal(hw.inKg, localUseMt).valueStr}
+                                      +{formatOverviewVal(lw.inKg, localUseMt).valueStr}
                                     </span>
                                     {" / "}
                                     <span className="text-emerald-700">
-                                      -{formatOverviewVal(hw.pogKg, localUseMt).valueStr}
+                                      -{formatOverviewVal(lw.pogKg, localUseMt).valueStr}
                                     </span>
                                   </div>
                                 </div>
@@ -2650,154 +3319,29 @@ export default function WeeklyMonitoringTab({
                             </td>
                           );
                         })}
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold">
-                          <span className="text-[#154be2]">
-                            +{formatOverviewVal(rec.weeklyInKg, localUseMt).valueStr}
-                          </span>
-                          {" / "}
-                          <span className="text-emerald-700">
-                            -{formatOverviewVal(rec.weeklyPogKg, localUseMt).valueStr}
-                          </span>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold text-[#154be2]">
+                          {formatOverviewVal(lot.totalWeeklyInKg, localUseMt).valueStr}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold">
-                          <span className="text-[#154be2]">
-                            +{formatOverviewVal(rec.lotInKg, localUseMt).valueStr}
-                          </span>
-                          {" / "}
-                          <span className="text-emerald-700">
-                            -{formatOverviewVal(rec.lotPogKg, localUseMt).valueStr}
-                          </span>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-emerald-700">
+                          {formatOverviewVal(lot.totalWeeklyPogKg, localUseMt).valueStr}
                         </td>
-                        <td className="px-3 py-2.5 text-center">
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                              rec.status === "reconciled"
-                                ? "bg-emerald-100 text-emerald-800"
-                                : rec.status === "mismatch"
-                                  ? "bg-rose-100 text-rose-800"
-                                  : rec.status === "open"
-                                    ? "bg-blue-100 text-blue-800"
-                                    : "bg-slate-100 text-slate-600"
-                            }`}
-                          >
-                            {rec.status === "reconciled"
-                              ? "Reconciled"
-                              : rec.status === "mismatch"
-                                ? `Selisih ${rec.selisihLotKg > 0 ? "+" : ""}${rec.selisihLotKg} Kg`
-                                : rec.status === "open"
-                                  ? "Open"
-                                  : "Belum Mingguan"}
-                          </span>
+                        <td
+                          className={`px-3 py-2.5 text-right font-mono tabular-nums font-semibold ${
+                            lot.latestIdleKg < 0 ? "text-rose-600" : "text-amber-700"
+                          }`}
+                        >
+                          {formatOverviewVal(lot.latestIdleKg, localUseMt).valueStr}
                         </td>
                         <td className="px-4 py-2.5 text-right font-mono tabular-nums font-bold text-[#181a2c]">
-                          {formatOverviewVal(hyb.endingKg, localUseMt).valueStr}
+                          {formatOverviewVal(lot.latestEndingKg, localUseMt).valueStr}
                         </td>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </StickyHorizontalScroll>
-        ) : (
-          <StickyHorizontalScroll>
-            <table className="w-full text-left border-collapse min-w-[1040px]">
-              <thead>
-                <tr className="bg-[#fbfaff] border-b border-[#f0f1fa] text-[11px] font-bold text-[#646987]">
-                  <th className="sticky left-0 z-10 bg-[#fbfaff] px-5 py-3 border-r border-[#f0f1fa] min-w-[210px]">
-                    Nomor Lot & Hybrid
-                  </th>
-                  <th className="px-3 py-3">Partner / Kios</th>
-                  <th className="px-3 py-3">PIC</th>
-                  <th className="px-3 py-3 text-right">Opening ({unitLabel})</th>
-                  {WEEK_KEYS.map((wk) => (
-                    <th key={wk} className="px-3 py-3 text-center">
-                      {wk.toUpperCase()} (IN / POG)
-                    </th>
-                  ))}
-                  <th className="px-3 py-3 text-right">Total IN</th>
-                  <th className="px-3 py-3 text-right">Total POG</th>
-                  <th className="px-3 py-3 text-right">Idle Akhir</th>
-                  <th className="px-4 py-3 text-right">Real Stock</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#f0f1fa] text-xs">
-                {displayedLots.length === 0 ? (
-                  <tr>
-                    <td colSpan={12} className="px-5 py-10 text-center text-[#646987]">
-                      Tidak ada lot aktif yang cocok dengan filter saat ini.
-                    </td>
-                  </tr>
-                ) : (
-                  displayedLots.map((lot) => (
-                    <tr key={lot.rowKey} className="h-11 hover:bg-[#fbfaff] transition-colors">
-                      <td className="sticky left-0 z-10 bg-white px-5 py-2.5 border-r border-[#f0f1fa]">
-                        <div className="font-mono font-bold text-[#181a2c]">
-                          {lot.lot}
-                        </div>
-                        <div className="text-[11px] text-[#646987] truncate max-w-[190px]">
-                          {lot.hybrid} · Aging {lot.aging} bln
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 font-semibold text-[#181a2c]">
-                        {lot.kiosk}
-                      </td>
-                      <td className="px-3 py-2.5 text-[#646987]">{lot.pic}</td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#434655]">
-                        {formatOverviewVal(lot.monthOpeningKg, localUseMt).valueStr}
-                      </td>
-                      {WEEK_KEYS.map((wk) => {
-                        const lw = lot.weeks[wk];
-                        return (
-                          <td
-                            key={wk}
-                            className={`px-3 py-2.5 text-center font-mono tabular-nums ${
-                              selectedWeek === wk ? "bg-[#eef2ff]/35" : ""
-                            }`}
-                          >
-                            {lw.hasData ? (
-                              <div>
-                                <div className="text-[10px] text-[#646987]">
-                                  {lw.visitDate ? fmtShortVisitDate(lw.visitDate) : "Input"}
-                                </div>
-                                <div className="font-semibold">
-                                  <span className="text-[#154be2]">
-                                    +{formatOverviewVal(lw.inKg, localUseMt).valueStr}
-                                  </span>
-                                  {" / "}
-                                  <span className="text-emerald-700">
-                                    -{formatOverviewVal(lw.pogKg, localUseMt).valueStr}
-                                  </span>
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-[#8E94B7]">-</span>
-                            )}
-                          </td>
-                        );
-                      })}
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold text-[#154be2]">
-                        {formatOverviewVal(lot.totalWeeklyInKg, localUseMt).valueStr}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold text-emerald-700">
-                        {formatOverviewVal(lot.totalWeeklyPogKg, localUseMt).valueStr}
-                      </td>
-                      <td
-                        className={`px-3 py-2.5 text-right font-mono tabular-nums font-semibold ${
-                          lot.latestIdleKg < 0 ? "text-rose-600" : "text-amber-700"
-                        }`}
-                      >
-                        {formatOverviewVal(lot.latestIdleKg, localUseMt).valueStr}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums font-bold text-[#181a2c]">
-                        {formatOverviewVal(lot.latestEndingKg, localUseMt).valueStr}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </StickyHorizontalScroll>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </StickyHorizontalScroll>
+          </>
         )}
       </div>
         </>

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   ResponsiveContainer,
   BarChart,
@@ -26,6 +26,22 @@ import {
   formatOverviewWithUnit,
 } from "../../utils/formatters";
 import { StickyHorizontalScroll } from "../common/StickyHorizontalScroll";
+import {
+  EffectivenessPanel,
+  type EffectivenessAnalytics,
+  type EffectivenessDimensionKey,
+  type EffectivenessDimensionSummary,
+  type EffectivenessMovementStatus,
+  type EffectivenessRow,
+} from "./EffectivenessPanel";
+
+export type {
+  EffectivenessAnalytics,
+  EffectivenessDimensionKey,
+  EffectivenessDimensionSummary,
+  EffectivenessMovementStatus,
+  EffectivenessRow,
+};
 
 export type OverviewDimension =
   | "area"
@@ -86,14 +102,17 @@ interface OverviewTabProps {
       area: string;
       pog: number;
       currentStock: number;
+      movementPct?: number;
     }>;
     lowest: Array<{
       employee: string;
       area: string;
       pog: number;
       currentStock: number;
+      movementPct?: number;
     }>;
   };
+  effectivenessData?: EffectivenessAnalytics;
   overviewHistoryData: Array<{
     monthKey: string;
     monthLabel: string;
@@ -204,6 +223,7 @@ export default function OverviewTab({
   overviewMetricFilter,
   setOverviewMetricFilter,
   employeePerformanceData,
+  effectivenessData,
   overviewHistoryData,
   historyFilterArea,
   setHistoryFilterArea,
@@ -225,6 +245,26 @@ export default function OverviewTab({
   const [historyChartType, setHistoryChartType] = useState<
     "opening" | "ending" | "stockIn" | "idle" | "pog"
   >("pog");
+  const [jumpRequest, setJumpRequest] = useState<{
+    dimension: EffectivenessDimensionKey;
+    statusFilter?: "all" | "stagnant" | "slow" | "fast";
+    visitFilter?: "all" | "unvisited";
+    nonce: number;
+  } | null>(null);
+  const effectivenessSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const handleJumpToDimension = (dimension: EffectivenessDimensionKey) => {
+    setJumpRequest({
+      dimension,
+      statusFilter: "all",
+      visitFilter: "all",
+      nonce: Date.now(),
+    });
+    effectivenessSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  };
 
   const currentBarGap = 0;
   const currentBarCategoryGap = "10%";
@@ -1205,6 +1245,145 @@ export default function OverviewTab({
         </div>
       </div>
 
+      {/* Section: Kesehatan Pergerakan per Dimensi & Efektivitas */}
+      {effectivenessData && (
+        <>
+          <div className="bg-white p-5 sm:p-6 rounded-[24px] shadow-[0_12px_32px_rgba(21,75,226,0.03)] border border-[#154be2]/10 flex flex-col gap-4 mb-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-[#f0effc]">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined size-7 rounded-lg bg-[#154be2]/10 text-[#154be2] text-[16px] inline-flex items-center justify-center shrink-0">
+                    speed
+                  </span>
+                  <h3 className="text-sm font-bold text-[#181a2c] tracking-tight">
+                    Kesehatan Pergerakan per Dimensi
+                  </h3>
+                </div>
+                <p className="text-[11px] text-[#646987] mt-1">
+                  Klik kartu dimensi mana saja untuk melihat rincian lengkapnya pada tabel efektivitas di bawah
+                </p>
+              </div>
+              <span className="text-[11px] font-semibold text-[#646987] tabular-nums self-start sm:self-auto">
+                Satuan: {overviewUseMt ? "MT" : "Kg"}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(
+                [
+                  {
+                    key: "channel" as EffectivenessDimensionKey,
+                    label: "Channel (Kios & Distributor)",
+                    unitLabel: "channel",
+                  },
+                  {
+                    key: "employee" as EffectivenessDimensionKey,
+                    label: "Employee (Tim Sales)",
+                    unitLabel: "PIC",
+                  },
+                  {
+                    key: "hybrid" as EffectivenessDimensionKey,
+                    label: "Hybrid (Produk)",
+                    unitLabel: "hybrid",
+                  },
+                  {
+                    key: "area" as EffectivenessDimensionKey,
+                    label: "Wilayah (Area)",
+                    unitLabel: "wilayah",
+                  },
+                ]
+              ).map(({ key, label, unitLabel }) => {
+                const s = effectivenessData[key];
+                const activeBase = Math.max(
+                  1,
+                  s.fastCount + s.slowCount + s.stagnantCount,
+                );
+                const fastPct = Math.round((s.fastCount / activeBase) * 100);
+                const slowPct = Math.round((s.slowCount / activeBase) * 100);
+                const stagPct = Math.max(0, 100 - fastPct - slowPct);
+
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => handleJumpToDimension(key)}
+                    className="text-left p-3.5 rounded-2xl border border-[#e6e7f7] bg-[#fbfaff] hover:border-[#154be2]/40 hover:bg-[#f7f8ff] transition-all cursor-pointer flex flex-col gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-baseline gap-2 min-w-0">
+                        <span className="text-xs font-bold text-[#181a2c] truncate">
+                          {label}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#646987] tabular-nums shrink-0">
+                          {s.totalCount} {unitLabel}
+                        </span>
+                      </div>
+                      <span className="text-xs font-extrabold text-[#154be2] tabular-nums shrink-0">
+                        {s.overallMovementPct}% rata-rata gerak
+                      </span>
+                    </div>
+
+                    <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden flex">
+                      {s.fastCount > 0 && (
+                        <div
+                          className="h-full bg-emerald-500"
+                          style={{ width: `${fastPct}%` }}
+                        />
+                      )}
+                      {s.slowCount > 0 && (
+                        <div
+                          className="h-full bg-amber-500"
+                          style={{ width: `${slowPct}%` }}
+                        />
+                      )}
+                      {s.stagnantCount > 0 && (
+                        <div
+                          className="h-full bg-rose-500"
+                          style={{ width: `${stagPct}%` }}
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+                      <span className="text-[#434655]">
+                        <strong className="text-emerald-700">
+                          {s.fastCount} Cepat
+                        </strong>{" "}
+                        ·{" "}
+                        <strong className="text-amber-700">
+                          {s.slowCount} Lambat
+                        </strong>{" "}
+                        ·{" "}
+                        <strong className="text-rose-700">
+                          {s.stagnantCount} Tidak Bergerak
+                        </strong>
+                      </span>
+                      {s.stagnantCount > 0 && (
+                        <span className="text-rose-600 font-semibold">
+                          Stok diam:{" "}
+                          {formatOverviewWithUnit(
+                            s.stagnantStockKg,
+                            overviewUseMt,
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div ref={effectivenessSectionRef}>
+            <EffectivenessPanel
+              effectivenessData={effectivenessData}
+              overviewUseMt={overviewUseMt}
+              jumpRequest={jumpRequest}
+            />
+          </div>
+        </>
+      )}
+
       {/* Section: Employee Sales Ranking (Highest & Lowest) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
         {/* Top 5 Employees - Highest Sales */}
@@ -1256,18 +1435,23 @@ export default function OverviewTab({
                   </div>
                 </div>
 
-                <div className="text-right shrink-0">
+                <div className="text-right shrink-0 tabular-nums">
                   <p className="text-xs font-bold text-emerald-600 font-sans">
-                    {item.pog.toLocaleString()}{" "}
+                    {formatOverviewWithUnit(item.pog, overviewUseMt)}{" "}
                     <span className="text-[9px] text-[#8E94B7] font-normal">
                       POG
                     </span>
                   </p>
-                  <p className="text-[8.5px] text-[#8E94B7] mt-0.5">
-                    Sisa stok:{" "}
-                    <span className="font-medium text-slate-700">
-                      {item.currentStock.toLocaleString()} Kg
+                  <p className="text-[9px] text-[#8E94B7] mt-0.5">
+                    Sisa:{" "}
+                    <span className="font-semibold text-slate-700">
+                      {formatOverviewWithUnit(item.currentStock, overviewUseMt)}
                     </span>
+                    {typeof item.movementPct === "number" && (
+                      <span className="ml-1 font-bold text-emerald-600">
+                        · {item.movementPct}% gerak
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
@@ -1335,18 +1519,23 @@ export default function OverviewTab({
                   </div>
                 </div>
 
-                <div className="text-right shrink-0">
+                <div className="text-right shrink-0 tabular-nums">
                   <p className="text-xs font-bold text-rose-600 font-sans">
-                    {item.pog.toLocaleString()}{" "}
+                    {formatOverviewWithUnit(item.pog, overviewUseMt)}{" "}
                     <span className="text-[9px] text-[#8E94B7] font-normal">
                       POG
                     </span>
                   </p>
-                  <p className="text-[8.5px] text-[#8E94B7] mt-0.5">
-                    Sisa stok:{" "}
-                    <span className="font-medium text-slate-700">
-                      {item.currentStock.toLocaleString()} Kg
+                  <p className="text-[9px] text-[#8E94B7] mt-0.5">
+                    Sisa:{" "}
+                    <span className="font-semibold text-slate-700">
+                      {formatOverviewWithUnit(item.currentStock, overviewUseMt)}
                     </span>
+                    {typeof item.movementPct === "number" && (
+                      <span className="ml-1 font-bold text-rose-600">
+                        · {item.movementPct}% gerak
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
