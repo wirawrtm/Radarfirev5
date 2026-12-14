@@ -249,6 +249,7 @@ const Dashboard = ({
   const [historyFilterArea, setHistoryFilterArea] = useState<string>("All");
   const [historyFilterDistributor, setHistoryFilterDistributor] = useState<string>("All");
   const [historyFilterHybrid, setHistoryFilterHybrid] = useState<string>("All");
+  const [showHeaderControls, setShowHeaderControls] = useState(false);
 
   const handleFullscreen = () => {
     try {
@@ -8023,19 +8024,19 @@ const Dashboard = ({
           onClick={(e) => {
             e.stopPropagation();
             e.preventDefault();
-            if (!isFetchingData) {
-              fetchWorkingData();
-            }
+            setShowHeaderControls((prev) => !prev);
           }}
-          disabled={isFetchingData}
-          className="flex flex-col items-center justify-center shrink-0 bg-gradient-to-r from-primary to-cyan-400 rounded-[24px] px-5 py-3 shadow-[0_12px_32px_rgba(21,75,226,0.35)] hover:shadow-[0_16px_40px_rgba(21,75,226,0.45)] hover:scale-[1.02] active:scale-[0.98] transition-all min-w-[108px] cursor-pointer disabled:opacity-80 disabled:cursor-not-allowed select-none text-center border-0 appearance-none"
-          title="Klik untuk Ambil Ulang Data dari Database"
+          aria-expanded={showHeaderControls}
+          className="flex flex-col items-center justify-center shrink-0 bg-gradient-to-r from-primary to-cyan-400 rounded-[24px] px-5 py-3 shadow-[0_12px_32px_rgba(21,75,226,0.35)] hover:shadow-[0_16px_40px_rgba(21,75,226,0.45)] hover:scale-[1.02] active:scale-[0.98] transition-all min-w-[108px] cursor-pointer select-none text-center border-0 appearance-none"
+          title={
+            showHeaderControls
+              ? "Klik untuk Menyembunyikan Menu Role & User"
+              : "Klik untuk Menampilkan Menu Role & User"
+          }
         >
-          <AdvantaLogo
-            className={`size-14 text-white ${isFetchingData ? "animate-spin" : ""}`}
-          />
+          <AdvantaLogo className="size-14 text-white" />
           <span className="text-[9px] font-bold text-white/90 uppercase tracking-widest mt-1 leading-none">
-            {isFetchingData ? "Refreshed" : "Radar"}
+            Radar
           </span>
         </button>
         <div className="bg-gradient-to-r from-primary to-cyan-400 p-4 rounded-l-[28px] rounded-r-none -mr-5 shadow-[0_12px_32px_rgba(21,75,226,0.35)] text-white flex items-center justify-between flex-1 relative overflow-visible transition-all select-none duration-200">
@@ -8095,6 +8096,7 @@ const Dashboard = ({
             </div>
 
             {/* Shortcut Login ID Switcher + Delta Refresh */}
+            {showHeaderControls && (
             <div className="flex flex-col items-start lg:items-end gap-1.5 shrink-0">
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -8262,6 +8264,7 @@ const Dashboard = ({
                 </select>
               </div>
             </div>
+            )}
           </div>
         </div>
       </div>
