@@ -178,6 +178,7 @@ interface HybridSummaryRow {
       prevKg: number;
       currKg: number;
       diffKg: number;
+      rawLot?: any;
     }>;
   }>;
   reconciliation: PartnerHybridReconciliationResult;
@@ -1281,7 +1282,10 @@ export default function HomeTab({
                   lotCount: r.lotRows.length,
                   primaryLot:
                     changedEntry?.rawLot || lotEntries[0]?.rawLot || null,
-                  lotDetails: lotEntries.map((e) => e.detail),
+                  lotDetails: lotEntries.map((e) => ({
+                    ...e.detail,
+                    rawLot: e.rawLot,
+                  })),
                 };
               })
               .sort((a, b) => {
@@ -4400,134 +4404,172 @@ export default function HomeTab({
                                 </div>
                                 <div className="space-y-2.5">
                                   {summary.mismatchChannels!.map((ch) => {
-                                    const changedLots = (ch.lotDetails || []).filter(
-                                      (ld) => Math.abs(ld.diffKg) > 0.001,
-                                    );
-                                    if (ch.primaryLot) {
-                                      const primaryLot = ch.primaryLot;
-                                      const expLabel =
-                                        !primaryLot?.expired ||
-                                        primaryLot.expired === "N/A" ||
-                                        primaryLot.expired === "-"
-                                          ? extractExpFromLot(primaryLot?.lot || "")
-                                          : primaryLot.expired;
-                                      const kioskInfo = kiosks.find(
-                                        (k) =>
-                                          (primaryLot?.partner_id &&
-                                            (k.doc_id === primaryLot.partner_id ||
-                                              k.id === primaryLot.partner_id)) ||
-                                          cleanForMatch(k.name) ===
-                                            cleanForMatch(primaryLot?.kiosk || ch.partnerName),
-                                      );
-                                      const picName = getResolvedPic(
-                                        primaryLot?.kiosk || ch.partnerName,
-                                        kioskInfo?.pic,
-                                        primaryLot?.user,
-                                        primaryLot?.lot,
-                                        primaryLot?.pic,
-                                      );
-                                      const lotSummaryLabel =
-                                        changedLots.length > 0
-                                          ? changedLots.map((ld) => ld.lotNo).join(", ")
-                                          : ch.lotDetails && ch.lotDetails.length > 0
-                                            ? ch.lotDetails.map((ld) => ld.lotNo).join(", ")
-                                            : String(primaryLot?.lot || "-");
-                                      return (
-                                        <div
-                                          key={`${summary.hybridKey}-mismatch-${ch.partnerRowKey}`}
-                                          className="group rounded-[16px] p-3 flex flex-col @[520px]:flex-row @[520px]:items-center @[520px]:justify-between gap-2.5 font-sans border transition-all duration-200 bg-[#fbfaff] border-[#e6e7f7] shadow-[0_6px_18px_rgba(21,75,226,0.1)] hover:shadow-[0_10px_24px_rgba(21,75,226,0.16)]"
-                                        >
-                                          <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
-                                            <div className="min-w-0 flex-1">
-                                              <div className="flex items-center gap-1.5 flex-wrap">
-                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary text-white shadow-[0_4px_12px_rgba(21,75,226,0.24)] text-[10px] font-bold uppercase tracking-wide whitespace-nowrap shrink-0">
-                                                  <span className="material-symbols-outlined text-[12px] leading-none">
-                                                    storefront
+                                    const lotItems =
+                                      ch.lotDetails && ch.lotDetails.length > 0
+                                        ? ch.lotDetails
+                                        : ch.primaryLot
+                                          ? [
+                                              {
+                                                lotNo: String(ch.primaryLot?.lot || "-"),
+                                                prevKg: 0,
+                                                currKg: ch.lotEndingKg,
+                                                diffKg: 0,
+                                                rawLot: ch.primaryLot,
+                                              },
+                                            ]
+                                          : [];
+
+                                    if (lotItems.length > 0) {
+                                      return lotItems.map((ld, lotIdx) => {
+                                        const lotItem = ld.rawLot || ch.primaryLot;
+                                        const isHabis =
+                                          String(lotItem?.condition || "")
+                                            .trim()
+                                            .toLowerCase() === "habis";
+                                        const isPendingLot =
+                                          Boolean(lotItem?.isNew) ||
+                                          Boolean(lotItem?.isEdited) ||
+                                          isHabis;
+                                        const expLabel =
+                                          !lotItem?.expired ||
+                                          lotItem.expired === "N/A" ||
+                                          lotItem.expired === "-"
+                                            ? extractExpFromLot(lotItem?.lot || ld.lotNo || "")
+                                            : lotItem.expired;
+                                        const kioskInfo = kiosks.find(
+                                          (k) =>
+                                            (lotItem?.partner_id &&
+                                              (k.doc_id === lotItem.partner_id ||
+                                                k.id === lotItem.partner_id)) ||
+                                            cleanForMatch(k.name) ===
+                                              cleanForMatch(lotItem?.kiosk || ch.partnerName),
+                                        );
+                                        const picName = getResolvedPic(
+                                          lotItem?.kiosk || ch.partnerName,
+                                          kioskInfo?.pic,
+                                          lotItem?.user,
+                                          lotItem?.lot || ld.lotNo,
+                                          lotItem?.pic,
+                                        );
+
+                                        return (
+                                          <div
+                                            key={
+                                              lotItem?.id
+                                                ? `${summary.hybridKey}-mismatch-${ch.partnerRowKey}-${lotItem.id}`
+                                                : `${summary.hybridKey}-mismatch-${ch.partnerRowKey}-lot-${lotIdx}`
+                                            }
+                                            className={`group rounded-[16px] p-3 flex flex-col @[520px]:flex-row @[520px]:items-center @[520px]:justify-between gap-2.5 font-sans border transition-all duration-200 ${
+                                              isPendingLot
+                                                ? "bg-amber-50 border-amber-300 shadow-[0_6px_18px_rgba(217,119,6,0.14)]"
+                                                : "bg-[#fbfaff] border-[#e6e7f7] shadow-[0_6px_18px_rgba(21,75,226,0.1)] hover:shadow-[0_10px_24px_rgba(21,75,226,0.16)]"
+                                            }`}
+                                          >
+                                            <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
+                                              <div className="min-w-0 flex-1">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary text-white shadow-[0_4px_12px_rgba(21,75,226,0.24)] text-[10px] font-bold uppercase tracking-wide whitespace-nowrap shrink-0">
+                                                    <span className="material-symbols-outlined text-[12px] leading-none">
+                                                      storefront
+                                                    </span>
+                                                    {ch.partnerName}
                                                   </span>
-                                                  {ch.partnerName}
-                                                </span>
-                                                <p className="font-semibold text-[#434655] text-xs tracking-tight leading-tight">
-                                                  {lotSummaryLabel}
-                                                </p>
-                                                <span className="px-2 py-0.5 rounded-full bg-red-100/60 border border-red-200 text-[8.5px] font-bold text-red-700 uppercase tracking-wide whitespace-nowrap">
-                                                  EXP: {expLabel || "-"}
-                                                </span>
-                                              </div>
-                                              <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-[#8E94B7] mt-1 font-medium">
-                                                <span className="px-2 py-0.5 rounded-full bg-rose-100 border border-rose-200 text-[8.5px] font-bold text-rose-700 uppercase tracking-wide whitespace-nowrap">
-                                                  Selisih: {ch.selisihLotKg > 0 ? "+" : ""}
-                                                  {fmtKg(ch.selisihLotKg)} Kg
-                                                </span>
-                                                <span className="whitespace-nowrap">
-                                                  End Inv:{" "}
-                                                  <strong className="text-slate-700 font-semibold">
-                                                    {fmtKg(ch.weeklyEndingKg)} Kg
-                                                  </strong>
-                                                </span>
-                                                {picName && picName !== "Unknown" && (
-                                                  <span className="hidden @[520px]:inline text-[9px] font-semibold uppercase tracking-wider whitespace-nowrap">
-                                                    · PIC:{" "}
-                                                    <strong className="text-primary font-bold">
-                                                      {picName}
+                                                  <p className="font-semibold text-[#434655] text-xs tracking-tight leading-tight">
+                                                    {ld.lotNo || lotItem?.lot || "-"}
+                                                  </p>
+                                                  <span className="px-2 py-0.5 rounded-full bg-red-100/60 border border-red-200 text-[8.5px] font-bold text-red-700 uppercase tracking-wide whitespace-nowrap">
+                                                    EXP: {expLabel || "-"}
+                                                  </span>
+                                                  {lotItems.length > 1 && (
+                                                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[8.5px] font-bold text-indigo-700 uppercase tracking-wide whitespace-nowrap">
+                                                      LOT {lotIdx + 1}/{lotItems.length}
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-[#8E94B7] mt-1 font-medium">
+                                                  <span className="px-2 py-0.5 rounded-full bg-rose-100 border border-rose-200 text-[8.5px] font-bold text-rose-700 uppercase tracking-wide whitespace-nowrap">
+                                                    Selisih: {ch.selisihLotKg > 0 ? "+" : ""}
+                                                    {fmtKg(ch.selisihLotKg)} Kg
+                                                  </span>
+                                                  <span className="whitespace-nowrap">
+                                                    End Inv:{" "}
+                                                    <strong className="text-slate-700 font-semibold">
+                                                      {fmtKg(ch.weeklyEndingKg)} Kg
                                                     </strong>
                                                   </span>
-                                                )}
+                                                  {lotItems.length > 1 && (
+                                                    <span className="whitespace-nowrap">
+                                                      Total LOT:{" "}
+                                                      <strong className="text-primary font-semibold">
+                                                        {fmtKg(ch.lotEndingKg)} Kg
+                                                      </strong>
+                                                    </span>
+                                                  )}
+                                                  {picName && picName !== "Unknown" && (
+                                                    <span className="hidden @[520px]:inline text-[9px] font-semibold uppercase tracking-wider whitespace-nowrap">
+                                                      · PIC:{" "}
+                                                      <strong className="text-primary font-bold">
+                                                        {picName}
+                                                      </strong>
+                                                    </span>
+                                                  )}
+                                                </div>
+                                              </div>
+                                            </div>
+
+                                            <div className="flex items-center justify-between @[520px]:justify-end gap-2 shrink-0 pt-2 border-t border-[#eceefe] @[520px]:pt-0 @[520px]:border-t-0">
+                                              <div className="inline-flex items-center gap-2 bg-primary px-3 py-1.5 rounded-full shadow-[0_6px_16px_rgba(21,75,226,0.3)] whitespace-nowrap">
+                                                <span className="text-[11px] font-black text-white">
+                                                  {fmtKg(ld.currKg)}{" "}
+                                                  <span className="text-[8.5px] text-white/75 font-medium">
+                                                    Kg
+                                                  </span>
+                                                </span>
+                                                <span className="w-px h-3 bg-white/25" />
+                                                <span className="text-[10px] font-black text-amber-300 uppercase tracking-tight">
+                                                  {lotItem?.aging ?? 0} BLN
+                                                </span>
+                                              </div>
+
+                                              <div className="flex items-center gap-1.5 shrink-0">
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setEditModal({
+                                                      isOpen: true,
+                                                      item: lotItem,
+                                                    })
+                                                  }
+                                                  className="size-8 rounded-full bg-[#edecff] text-primary hover:bg-[#e6e6ff] transition-all flex items-center justify-center border border-[#c4c5d8] shadow-sm cursor-pointer"
+                                                  title="Edit Qty LOT"
+                                                  aria-label="Edit Qty LOT"
+                                                >
+                                                  <span className="material-symbols-outlined text-[16px]">
+                                                    edit_square
+                                                  </span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleJumpToWeeklyEdit(
+                                                      summary.hybridName,
+                                                      "w4",
+                                                      ch.partnerRowKey,
+                                                    )
+                                                  }
+                                                  className="size-8 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 transition-all flex items-center justify-center border border-rose-200 shadow-sm cursor-pointer"
+                                                  title="Edit Weekly Activity"
+                                                  aria-label="Edit Weekly Activity"
+                                                >
+                                                  <span className="material-symbols-outlined text-[16px]">
+                                                    edit_calendar
+                                                  </span>
+                                                </button>
                                               </div>
                                             </div>
                                           </div>
-
-                                          <div className="flex items-center justify-between @[520px]:justify-end gap-2 shrink-0 pt-2 border-t border-[#eceefe] @[520px]:pt-0 @[520px]:border-t-0">
-                                            <div className="inline-flex items-center gap-2 bg-primary px-3 py-1.5 rounded-full shadow-[0_6px_16px_rgba(21,75,226,0.3)] whitespace-nowrap">
-                                              <span className="text-[11px] font-black text-white">
-                                                {fmtKg(ch.lotEndingKg)}{" "}
-                                                <span className="text-[8.5px] text-white/75 font-medium">
-                                                  Kg
-                                                </span>
-                                              </span>
-                                              <span className="w-px h-3 bg-white/25" />
-                                              <span className="text-[10px] font-black text-amber-300 uppercase tracking-tight">
-                                                {primaryLot?.aging ?? 0} BLN
-                                              </span>
-                                            </div>
-
-                                            <div className="flex items-center gap-1.5 shrink-0">
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setEditModal({
-                                                    isOpen: true,
-                                                    item: primaryLot,
-                                                  })
-                                                }
-                                                className="size-8 rounded-full bg-[#edecff] text-primary hover:bg-[#e6e6ff] transition-all flex items-center justify-center border border-[#c4c5d8] shadow-sm cursor-pointer"
-                                                title="Edit Qty LOT"
-                                                aria-label="Edit Qty LOT"
-                                              >
-                                                <span className="material-symbols-outlined text-[16px]">
-                                                  edit_square
-                                                </span>
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  handleJumpToWeeklyEdit(
-                                                    summary.hybridName,
-                                                    "w4",
-                                                    ch.partnerRowKey,
-                                                  )
-                                                }
-                                                className="size-8 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 transition-all flex items-center justify-center border border-rose-200 shadow-sm cursor-pointer"
-                                                title="Edit Weekly Activity"
-                                                aria-label="Edit Weekly Activity"
-                                              >
-                                                <span className="material-symbols-outlined text-[16px]">
-                                                  edit_calendar
-                                                </span>
-                                              </button>
-                                            </div>
-                                          </div>
-                                        </div>
-                                      );
+                                        );
+                                      });
                                     }
 
                                     return (
