@@ -32,8 +32,12 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
   return (
     <div className="min-h-screen supports-[min-height:100dvh]:min-h-[100dvh] font-sans flex items-center justify-center p-6 bg-gradient-to-br from-[#F2E7FE] via-[#fbf8ff] to-[#edecff]">
       <div className="glass-panel w-full max-w-sm rounded-[24px] p-8 shadow-[0_20px_40px_rgba(24,26,44,0.06)] border border-white/60 animate-in fade-in zoom-in-95 duration-500">
-        <div className="size-24 bg-gradient-to-br from-primary to-cyan-400 rounded-[28px] mx-auto mb-5 shadow-[0_12px_32px_rgba(21,75,226,0.3)] flex items-center justify-center text-white p-3">
-          <AdvantaLogo className="w-[64px] h-[64px] text-white" />
+        <div className="size-24 bg-gradient-to-br from-primary to-cyan-400 rounded-[28px] mx-auto mb-5 shadow-[0_12px_32px_rgba(21,75,226,0.3)] flex flex-col items-center justify-center text-white p-3">
+          <AdvantaLogo
+            className="size-13"
+            showText
+            textClassName="text-[10px] font-extrabold text-white uppercase tracking-[0.2em] mt-1 leading-none"
+          />
         </div>
         <h1 className="text-xl font-bold text-center text-[#181a2c] tracking-tight mb-1 uppercase">
           RADAR ADVANTA

@@ -607,8 +607,12 @@ export default function App() {
           onClick={() => setIsSidebarExpanded(!isSidebarExpanded)}
           className="flex items-center justify-center lg:justify-start gap-4 h-24 px-0 lg:px-8 border-b border-[#154be2]/10 cursor-pointer hover:bg-white/40 transition-colors"
         >
-          <div className="size-11 shrink-0 bg-gradient-to-br from-[#154be2] to-cyan-400 rounded-xl flex items-center justify-center shadow-[0_4px_16px_rgba(21,75,226,0.25)]">
-            <AdvantaLogo className="size-6 text-white" />
+          <div className="size-12 shrink-0 bg-gradient-to-br from-[#154be2] to-cyan-400 rounded-xl flex flex-col items-center justify-center shadow-[0_4px_16px_rgba(21,75,226,0.25)] py-1">
+            <AdvantaLogo
+              className="size-7"
+              showText
+              textClassName="text-[7px] font-extrabold text-white uppercase tracking-[0.14em] leading-none mt-0.5"
+            />
           </div>
           <span
             className={`font-display font-extrabold text-lg hidden tracking-tight text-[#154be2] ${

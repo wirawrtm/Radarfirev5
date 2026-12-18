@@ -6,8 +6,18 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#radarBg)" />
-  <circle cx="256" cy="256" r="158" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="10" />
-  <circle cx="256" cy="256" r="102" fill="none" stroke="rgba(255,255,255,0.32)" stroke-width="8" />
-  <path d="M256 116 L360 364 L314 364 L286 292 L226 292 L198 364 L152 364 Z M240 256 L272 256 L256 206 Z" fill="#ffffff" />
-  <circle cx="348" cy="164" r="22" fill="#34d399" stroke="#ffffff" stroke-width="6" />
+  <path
+    fill="#ffffff"
+    d="M256 72 C275 72 292 82 301 98 L379 242 C384 251 386 261 385 271 C382 296 361 315 336 315 C312 315 292 298 286 276 C276 268 248 268 230 278 C220 299 199 315 174 315 C148 315 127 294 127 268 C127 242 148 221 174 221 C195 221 213 235 220 250 C235 256 261 251 258 233 L214 146 C202 122 211 91 235 78 C242 74 249 72 256 72 Z"
+  />
+  <text
+    x="256"
+    y="428"
+    text-anchor="middle"
+    fill="#ffffff"
+    font-family="Archivo, DM Sans, Arial, sans-serif"
+    font-size="74"
+    font-weight="800"
+    letter-spacing="10"
+  >RADAR</text>
 </svg>

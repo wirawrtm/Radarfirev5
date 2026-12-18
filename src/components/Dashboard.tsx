@@ -8,7 +8,6 @@ import React, {
   Suspense,
 } from "react";
 import { AdvantaLogo } from "../AdvantaLogo";
-import { UserIcon } from "../UserIcon";
 import {
   INDO_MONTHS,
   MONTH_KEYS,
@@ -8034,10 +8033,11 @@ const Dashboard = ({
               : "Klik untuk Menampilkan Menu Role & User"
           }
         >
-          <AdvantaLogo className="size-14 text-white" />
-          <span className="text-[9px] font-bold text-white/90 uppercase tracking-widest mt-1 leading-none">
-            Radar
-          </span>
+          <AdvantaLogo
+            className="size-12"
+            showText
+            textClassName="text-[10px] font-extrabold text-white uppercase tracking-[0.2em] mt-1 leading-none"
+          />
         </button>
         <div className="bg-gradient-to-r from-primary to-cyan-400 p-4 rounded-l-[28px] rounded-r-none -mr-5 shadow-[0_12px_32px_rgba(21,75,226,0.35)] text-white flex items-center justify-between flex-1 relative overflow-visible transition-all select-none duration-200">
           <div className="absolute inset-0 overflow-hidden rounded-l-[28px] z-0">
@@ -8049,13 +8049,11 @@ const Dashboard = ({
                   handleResetToPublicViewer();
                 }
               }}
-              className={`absolute inset-0 flex items-center justify-center opacity-10 transition-opacity ${
-                !userData?.isPublic ? "cursor-pointer hover:opacity-15 active:opacity-20" : "pointer-events-none"
+              className={`absolute inset-0 transition-opacity ${
+                !userData?.isPublic ? "cursor-pointer" : "pointer-events-none"
               }`}
               title={!userData?.isPublic ? "Klik untuk Kembali ke Akses Terbuka" : undefined}
-            >
-              <UserIcon className="h-[260%] w-auto max-w-none object-contain object-center" />
-            </div>
+            />
           </div>
 
           <div className="flex-1 relative z-10 min-w-0 pr-2 flex flex-col lg:flex-row lg:items-center justify-between gap-3">

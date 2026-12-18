@@ -4480,11 +4480,6 @@ export default function HomeTab({
                                                   <span className="px-2 py-0.5 rounded-full bg-red-100/60 border border-red-200 text-[8.5px] font-bold text-red-700 uppercase tracking-wide whitespace-nowrap">
                                                     EXP: {expLabel || "-"}
                                                   </span>
-                                                  {lotItems.length > 1 && (
-                                                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[8.5px] font-bold text-indigo-700 uppercase tracking-wide whitespace-nowrap">
-                                                      LOT {lotIdx + 1}/{lotItems.length}
-                                                    </span>
-                                                  )}
                                                 </div>
                                                 <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[10px] text-[#8E94B7] mt-1 font-medium">
                                                   <span className="px-2 py-0.5 rounded-full bg-rose-100 border border-rose-200 text-[8.5px] font-bold text-rose-700 uppercase tracking-wide whitespace-nowrap">
