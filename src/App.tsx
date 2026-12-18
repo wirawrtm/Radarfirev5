@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { AdvantaLogo } from "./AdvantaLogo";
 import { DEFAULT_ACCESS_RULES } from "./utils/constants";
 import { cleanForMatch } from "./utils/formatters";
 import { getResolvedRole } from "./utils/hierarchy";
@@ -87,7 +86,7 @@ export default function App() {
   const [filterBelowArea, setFilterBelowArea] = useState("All");
   const [filterBelowCrop, setFilterBelowCrop] = useState("All");
 
-  const [isSidebarExpanded, setIsSidebarExpanded] = useState(true);
+  const [isSidebarExpanded, setIsSidebarExpanded] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const handleToggleFullscreen = useCallback(async () => {
@@ -657,37 +656,36 @@ export default function App() {
       <aside
         aria-label="Navigasi Utama"
         className={`hidden md:flex flex-col shrink-0 ${
-          isSidebarExpanded ? "w-20 lg:w-64" : "w-20"
-        } bg-gradient-to-b from-[#eef3ff] via-[#f6f8ff] to-white border-r border-[#154be2]/12 h-screen sticky top-0 z-50 transition-[width] duration-200 left-0 select-none`}
+          isSidebarExpanded ? "w-60" : "w-[72px]"
+        } bg-gradient-to-b from-[#f4f7ff] via-[#fafbff] to-white border-r border-[#e2e8fa] h-screen sticky top-0 z-30 transition-[width] duration-200 left-0 select-none`}
       >
-        <button
-          type="button"
-          onClick={() => setIsSidebarExpanded((prev) => !prev)}
-          title={isSidebarExpanded ? "Perkecil Menu Samping" : "Perluas Menu Samping"}
-          aria-label={isSidebarExpanded ? "Perkecil Menu Samping" : "Perluas Menu Samping"}
-          className={`flex items-center shrink-0 h-20 border-b border-[#154be2]/10 cursor-pointer hover:bg-white/60 transition-colors w-full ${
-            isSidebarExpanded
-              ? "justify-center lg:justify-start lg:px-4 lg:gap-3"
-              : "justify-center px-0"
+        <div
+          className={`flex items-center shrink-0 h-16 border-b border-[#e8edfb] ${
+            isSidebarExpanded ? "justify-between px-4" : "justify-center px-2"
           }`}
         >
-          <div className="size-11 shrink-0 bg-gradient-to-br from-[#154be2] to-cyan-400 rounded-[14px] flex flex-col items-center justify-center shadow-[0_4px_14px_rgba(21,75,226,0.28)]">
-            <AdvantaLogo
-              className="size-6"
-              showText
-              textClassName="text-[7px] font-extrabold text-white uppercase tracking-[0.14em] leading-none mt-0.5"
-            />
-          </div>
           {isSidebarExpanded && (
-            <span className="font-display font-extrabold text-base hidden lg:block tracking-tight text-[#154be2] whitespace-nowrap">
-              RADAR ADVANTA
+            <span className="font-display font-extrabold text-xs uppercase tracking-[0.16em] text-[#154be2] whitespace-nowrap">
+              Menu Utama
             </span>
           )}
-        </button>
+          <button
+            type="button"
+            onClick={() => setIsSidebarExpanded((prev) => !prev)}
+            title={isSidebarExpanded ? "Perkecil Menu Samping" : "Perluas Menu Samping"}
+            aria-label={isSidebarExpanded ? "Perkecil Menu Samping" : "Perluas Menu Samping"}
+            aria-expanded={isSidebarExpanded}
+            className="size-10 shrink-0 rounded-xl inline-flex items-center justify-center text-[#555e7e] hover:text-[#154be2] bg-white/80 hover:bg-white border border-[#dce4ff]/80 shadow-xs transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[20px] leading-none">
+              {isSidebarExpanded ? "menu_open" : "menu"}
+            </span>
+          </button>
+        </div>
 
         <nav
-          className={`flex-1 flex flex-col gap-1.5 py-3.5 overflow-y-auto overflow-x-hidden no-scrollbar-x ${
-            isSidebarExpanded ? "items-center lg:items-stretch px-2 lg:px-3" : "items-center px-2"
+          className={`flex-1 flex flex-col gap-1.5 py-3 overflow-y-auto overflow-x-hidden no-scrollbar-x ${
+            isSidebarExpanded ? "items-stretch px-3" : "items-center px-2"
           }`}
         >
           {(() => {
@@ -720,31 +718,29 @@ export default function App() {
                     title={item.label}
                     aria-label={item.label}
                     aria-current={isActive ? "page" : undefined}
-                    className={`shrink-0 flex items-center rounded-[14px] transition-all duration-150 cursor-pointer ${
+                    className={`shrink-0 flex items-center rounded-xl transition-all duration-150 cursor-pointer ${
                       isSidebarExpanded
-                        ? "size-11 lg:w-full lg:h-11 lg:px-3.5 justify-center lg:justify-start lg:gap-3"
-                        : "size-11 justify-center"
+                        ? "w-full h-10 px-3 justify-start gap-3"
+                        : "size-10 justify-center mx-auto"
                     } ${
                       isActive
-                        ? "bg-gradient-to-r from-[#154be2] to-cyan-500 text-white shadow-[0_6px_16px_rgba(21,75,226,0.28)] font-bold"
-                        : item.id === "home"
-                          ? "text-[#154be2] bg-[#154be2]/8 hover:bg-[#154be2]/14 font-bold"
-                          : "text-[#6c7393] hover:bg-white hover:text-[#154be2] hover:shadow-xs font-semibold"
+                        ? "bg-gradient-to-r from-[#154be2] to-[#2575fc] text-white shadow-[0_6px_14px_rgba(21,75,226,0.26)] font-bold"
+                        : "text-[#646b8c] hover:bg-white hover:text-[#154be2] hover:shadow-xs font-medium"
                     }`}
                   >
-                    <span className="material-symbols-outlined text-[21px] leading-none shrink-0">
+                    <span className="material-symbols-outlined text-[20px] leading-none inline-flex items-center justify-center size-5 shrink-0">
                       {item.icon}
                     </span>
                     {isSidebarExpanded && (
-                      <span className="text-xs hidden lg:block truncate">
+                      <span className="text-xs truncate">
                         {item.label}
                       </span>
                     )}
                   </button>
                   {item.dividerAfter && idx < visibleItems.length - 1 && (
                     <div
-                      className={`h-[1px] bg-[#154be2]/12 my-1 shrink-0 ${
-                        isSidebarExpanded ? "w-9 lg:w-full self-center" : "w-9"
+                      className={`h-px bg-[#154be2]/12 my-1 shrink-0 ${
+                        isSidebarExpanded ? "w-full" : "w-8 mx-auto"
                       }`}
                     />
                   )}

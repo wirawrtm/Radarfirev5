@@ -2988,11 +2988,11 @@ export default function HomeTab({
                     <div className="space-y-3">
                       {hybridModeChannelCategoryMeta.categories.length > 0 && (
                         <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block shrink-0">
                               Pilihan Category Channel
                             </label>
-                            <span className="text-[10px] font-semibold text-[#635b6e]">
+                            <span className="text-[10px] font-semibold text-[#635b6e] truncate text-right">
                               Kategori:{" "}
                               <strong className="text-[#181a2c]">
                                 {effectiveChannelCategory === "All"
@@ -3001,11 +3001,11 @@ export default function HomeTab({
                               </strong>
                             </span>
                           </div>
-                          <div className="flex flex-wrap gap-2">
+                          <div className="flex flex-nowrap md:flex-wrap items-center gap-2 overflow-x-auto no-scrollbar-x md:overflow-visible">
                             <button
                               type="button"
                               onClick={() => setSelectedChannelCategory("All")}
-                              className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                              className={`shrink-0 whitespace-nowrap py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                                 effectiveChannelCategory === "All"
                                   ? "bg-primary border-primary text-white shadow-sm"
                                   : "bg-[#fbf8ff] border-[#e6e7f7] text-[#434655] hover:bg-[#f4f2ff]"
@@ -3030,7 +3030,7 @@ export default function HomeTab({
                                   key={cat}
                                   type="button"
                                   onClick={() => setSelectedChannelCategory(cat)}
-                                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                                  className={`shrink-0 whitespace-nowrap py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                                     isSel
                                       ? "bg-primary border-primary text-white shadow-sm"
                                       : "bg-[#fbf8ff] border-[#e6e7f7] text-[#434655] hover:bg-[#f4f2ff]"
@@ -3060,12 +3060,12 @@ export default function HomeTab({
                             : ""
                         }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10px] text-[#8E94B7] font-bold uppercase tracking-wider ml-1 block shrink-0">
                             Pilihan Hybrid ({effectiveWeeklyCrop})
                           </label>
                           {effectiveTopHybrid && (
-                            <span className="text-[10px] font-semibold text-[#635b6e]">
+                            <span className="text-[10px] font-semibold text-[#635b6e] truncate text-right">
                               Aktif:{" "}
                               <strong className="text-[#181a2c]">
                                 {effectiveTopHybrid.hybridName}
@@ -3078,7 +3078,7 @@ export default function HomeTab({
                             Belum ada hybrid untuk komoditas {effectiveWeeklyCrop}.
                           </div>
                         ) : (
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-nowrap md:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar-x md:overflow-visible">
                             {hybridsForSelectedCrop.map((h) => {
                               const isSel = effectiveTopHybrid?.hybridKey === h.hybridKey;
                               return (
@@ -3086,7 +3086,7 @@ export default function HomeTab({
                                   key={h.hybridKey}
                                   type="button"
                                   onClick={() => setSelectedTopHybridKey(h.hybridKey)}
-                                  className={`py-1.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                                  className={`shrink-0 whitespace-nowrap py-1.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                                     isSel
                                       ? "bg-primary border-primary text-white shadow-sm"
                                       : "bg-[#fbf8ff] border-[#e6e7f7] text-[#434655] hover:bg-[#f4f2ff]"

@@ -46,7 +46,14 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         manifest: false,
-        includeAssets: ['icon.svg'],
+        includeAssets: [
+          'favicon.ico',
+          'favicon.png',
+          'favicon-32x32.png',
+          'favicon-16x16.png',
+          'apple-touch-icon.png',
+          'icon.svg',
+        ],
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
