@@ -40,16 +40,6 @@ import {
   checkIsBusinessAnalyst,
 } from "../utils/hierarchy";
 import { LogoutConfirmModal } from "./modals/LogoutConfirmModal";
-import { LoadBenchmarkModal } from "./modals/LoadBenchmarkModal";
-import { LiveStressFloatingBar } from "./modals/LiveStressFloatingBar";
-import {
-  getLiveStressState,
-  startBackgroundBenchmark,
-  startLiveStress,
-  stopLiveStress,
-  subscribeLiveStress,
-  updateLiveStressDataset,
-} from "../utils/liveStress";
 import type {
   EffectivenessAnalytics,
   EffectivenessDimensionSummary,
@@ -126,31 +116,16 @@ const DashboardLoader: React.FC<{
   isMigrating: boolean;
   migrationStage: string | null;
 }> = React.memo(({ isMigrating, migrationStage }) => {
-  const [loadProgress, setLoadProgress] = useState(12);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setLoadProgress((prev) => {
-        if (prev < 30) return Math.min(98, prev + 8);
-        if (prev < 60) return Math.min(98, prev + 5);
-        if (prev < 85) return Math.min(98, prev + 3);
-        if (prev < 98) return prev + 1;
-        return prev;
-      });
-    }, 150);
-    return () => clearInterval(interval);
-  }, []);
-
   return (
     <div className="flex flex-col items-center justify-center min-h-screen supports-[min-height:100dvh]:min-h-[100dvh] bg-[#f8fafc] px-4 pb-20">
       <div className="bg-white p-8 rounded-[32px] shadow-[0_24px_64px_rgba(24,26,44,0.06)] border border-[#e2e8f0] flex flex-col items-center max-w-sm w-full gap-6">
         <div className="relative">
-          <div className="size-24 border-4 border-[#edecff] rounded-full flex items-center justify-center">
-            <span className="text-xl font-extrabold text-primary select-none">
-              {loadProgress}%
+          <div className="size-20 border-4 border-[#edecff] rounded-full flex items-center justify-center">
+            <span className="material-symbols-outlined text-[28px] text-primary animate-pulse select-none">
+              sync
             </span>
           </div>
-          <div className="size-24 border-4 border-primary border-t-transparent rounded-full animate-spin absolute inset-0" />
+          <div className="size-20 border-4 border-primary border-t-transparent rounded-full animate-spin absolute inset-0" />
         </div>
 
         <div className="text-center w-full">
@@ -158,17 +133,8 @@ const DashboardLoader: React.FC<{
             {isMigrating ? "Menarik Database..." : "Menyiapkan Data..."}
           </h3>
           <p className="text-[#8E94B7] text-[10px] font-bold uppercase tracking-widest select-none">
-            {migrationStage || "SINKRONISASI DATABASE"}
+            {migrationStage || "MEMUAT DATA FIREBASE"}
           </p>
-        </div>
-
-        <div className="w-full flex flex-col items-center gap-2">
-          <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden p-[1px] border border-[#f1f5f9]">
-            <div
-              className="bg-gradient-to-r from-primary to-cyan-400 h-full rounded-full transition-all duration-150 ease-out shadow-[0_2px_8px_rgba(21,75,226,0.25)]"
-              style={{ width: `${loadProgress}%` }}
-            />
-          </div>
         </div>
       </div>
     </div>
@@ -572,25 +538,6 @@ const Dashboard = ({
 
   // State Tab Partner
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
-  const [isBenchmarkModalOpen, setIsBenchmarkModalOpen] = useState(false);
-  const [isLiveStressActive, setIsLiveStressActive] = useState<boolean>(
-    () => getLiveStressState().isActive,
-  );
-
-  useEffect(() => {
-    return subscribeLiveStress((s) => setIsLiveStressActive(s.isActive));
-  }, []);
-
-  useEffect(() => {
-    if (!isLiveStressActive) return;
-    updateLiveStressDataset({ employees, kiosks, workingData, accessRules });
-  }, [isLiveStressActive, employees, kiosks, workingData, accessRules]);
-
-  useEffect(() => {
-    return () => {
-      stopLiveStress();
-    };
-  }, []);
 
   const userLevel = useMemo(() => {
     if (!userData) return 0;
@@ -680,10 +627,14 @@ const Dashboard = ({
         list.add(prov);
       }
     });
-    // Fallback defaults
-    ["Jawa Timur", "Jawa Tengah", "Jawa Barat"].forEach((p) => list.add(p));
+    kiosks.forEach((k) => {
+      const prov = String(k.province || "").trim();
+      if (prov && prov !== "-") {
+        list.add(prov);
+      }
+    });
     return Array.from(list).sort();
-  }, [employees]);
+  }, [employees, kiosks]);
 
   const availableGroups = useMemo(() => {
     const list = new Set<string>(["Field Corn", "Fresh Corn", "Vegetables"]);
@@ -1616,7 +1567,7 @@ const Dashboard = ({
         const latestDataset = await reloadFromFirestore();
         if (latestDataset) {
           const hydrated = hydrateDashboardFromNormalized(latestDataset);
-          setEmployees(applyLocalEmployeePasswords(hydrated.employees));
+          setEmployees(hydrated.employees);
           setKiosks(hydrated.kiosks);
           combinedData = hydrated.workingData;
           combinedDrSales = hydrated.drSalesData;
@@ -1846,21 +1797,6 @@ const Dashboard = ({
     fetchChannels();
   }, [userData.name, userData.position, channelsRefreshKey, isBusinessAnalyst, isAuthReady, isAuthorizedFirebase, kiosks, teamMemberIds]);
 
-  const applyLocalEmployeePasswords = useCallback((empList: any[]) => {
-    try {
-      const savedMap = JSON.parse(localStorage.getItem("radar_emp_passwords") || "{}");
-      return empList.map((emp) => {
-        if (emp.hasFirestorePassword && emp.password) return emp;
-        const override =
-          savedMap[emp.doc_id] ||
-          savedMap[String(emp.user || "").toLowerCase()] ||
-          savedMap[cleanForMatch(emp.name || "")];
-        return override ? { ...emp, password: override } : emp;
-      });
-    } catch {
-      return empList;
-    }
-  }, []);
 
   const hasSeededSuperUserRef = useRef(false);
 
@@ -1925,12 +1861,12 @@ const Dashboard = ({
     lastHydratedDatasetRef.current = firestoreDataset;
 
     const hydrated = hydrateDashboardFromNormalized(firestoreDataset);
-    setEmployees(applyLocalEmployeePasswords(hydrated.employees));
+    setEmployees(hydrated.employees);
     setKiosks(hydrated.kiosks);
     fetchWorkingData(hydrated.workingData, hydrated.drSalesData);
     setIsEmployeesLoading(false);
     setIsChannelsLoading(false);
-  }, [isAuthReady, isLoadingFirestore, firestoreReadError, firestoreDataset, firestoreAccessRules, applyLocalEmployeePasswords]);
+  }, [isAuthReady, isLoadingFirestore, firestoreReadError, firestoreDataset, firestoreAccessRules]);
 
   useEffect(() => {
     if (teamMembers.length > 1) {
@@ -2957,22 +2893,11 @@ const Dashboard = ({
             ? "Nonaktif"
             : "Aktif",
           password: String(
-            updatedFields.password || existingEmp?.password || existingEmp?._password || "123",
+            updatedFields.password || existingEmp?.password || existingEmp?._password || "",
           ).trim(),
         },
         isAdd || !existingEmp,
       );
-
-      if (updatedFields.password) {
-        try {
-          const savedMap = JSON.parse(localStorage.getItem("radar_emp_passwords") || "{}");
-          savedMap[docId] = String(updatedFields.password);
-          if (cleanUsername) savedMap[cleanUsername] = String(updatedFields.password);
-          localStorage.setItem("radar_emp_passwords", JSON.stringify(savedMap));
-        } catch {
-          // ignore localStorage errors
-        }
-      }
 
       await reloadFromFirestore();
       setEmployeeEditModal({ isOpen: false, item: null });
@@ -7716,81 +7641,11 @@ const Dashboard = ({
 
   const SHORTCUT_ROLES = useMemo(
     () => [
-      {
-        key: "Business Analyst" as const,
-        label: "Business Analyst",
-        fallback: {
-          name: "Aditya Wiratama",
-          user: "adityahead",
-          email: "adityahead",
-          position: "Business Analyst",
-          level: "5",
-          group: "All",
-          province: "Head Office",
-          area: "Head Office",
-          upline: "-",
-        },
-      },
-      {
-        key: "Commercial Lead" as const,
-        label: "Commercial Lead",
-        fallback: {
-          name: "Commercial Lead",
-          user: "commerciallead",
-          email: "commerciallead",
-          position: "Commercial Lead",
-          level: "4",
-          group: "All",
-          province: "Head Office",
-          area: "Head Office",
-          upline: "-",
-        },
-      },
-      {
-        key: "Area Sales Manager" as const,
-        label: "Area Sales Manager",
-        fallback: {
-          name: "Area Sales Manager",
-          user: "areasalesmanager",
-          email: "areasalesmanager",
-          position: "Area Sales Manager",
-          level: "3",
-          group: "Field Corn",
-          province: "-",
-          area: "-",
-          upline: "-",
-        },
-      },
-      {
-        key: "Sales Agronomist" as const,
-        label: "Sales Agronomist",
-        fallback: {
-          name: "Sales Agronomist",
-          user: "salesagronomist",
-          email: "salesagronomist",
-          position: "Sales Agronomist",
-          level: "2",
-          group: "Field Corn",
-          province: "-",
-          area: "-",
-          upline: "-",
-        },
-      },
-      {
-        key: "Business Solution" as const,
-        label: "Business Solution",
-        fallback: {
-          name: "Business Solution",
-          user: "businesssolution",
-          email: "businesssolution",
-          position: "Business Solution",
-          level: "1",
-          group: "Field Corn",
-          province: "-",
-          area: "-",
-          upline: "-",
-        },
-      },
+      { key: "Business Analyst" as const, label: "Business Analyst" },
+      { key: "Commercial Lead" as const, label: "Commercial Lead" },
+      { key: "Area Sales Manager" as const, label: "Area Sales Manager" },
+      { key: "Sales Agronomist" as const, label: "Sales Agronomist" },
+      { key: "Business Solution" as const, label: "Business Solution" },
     ],
     [],
   );
@@ -7929,11 +7784,10 @@ const Dashboard = ({
       if (matching.length > 0) {
         applyShortcutEmployee(matching[0], roleKey);
       } else {
-        const meta = SHORTCUT_ROLES.find((r) => r.key === roleKey);
-        if (meta) applyShortcutEmployee(meta.fallback, roleKey);
+        showDashboardToast(`Belum ada karyawan aktif dengan posisi ${roleKey} di Firebase.`, "error");
       }
     },
-    [SHORTCUT_ROLES, getEmployeesForShortcutRole, applyShortcutEmployee],
+    [getEmployeesForShortcutRole, applyShortcutEmployee, showDashboardToast],
   );
 
   const handleResetToPublicViewer = useCallback(() => {
@@ -8884,28 +8738,6 @@ const Dashboard = ({
             filterBelowMonth={filterBelowMonth}
             setFilterBelowMonth={setFilterBelowMonth}
             monthOptions={filterOptions?.months || []}
-            isLiveStressActive={isLiveStressActive}
-            onTriggerSimulasi200Users={() => {
-              if (isLiveStressActive) {
-                setIsBenchmarkModalOpen(true);
-                return;
-              }
-              startLiveStress({
-                dataset: { employees, kiosks, workingData, accessRules },
-                networkMode: "normal",
-                simulatedUsers: 200,
-              });
-              startBackgroundBenchmark({
-                userCount: 200,
-                networkMode: "normal",
-                employees,
-                kiosks,
-                workingData,
-                accessRules,
-                includeCrudWriteTest: false,
-                includeFullCollectionColdRead: false,
-              });
-            }}
           />
         )}
 
@@ -8931,20 +8763,6 @@ const Dashboard = ({
         isOpen={isLogoutModalOpen}
         onClose={() => setIsLogoutModalOpen(false)}
         onConfirm={onLogout}
-      />
-
-      <LiveStressFloatingBar
-        onOpenReportModal={() => setIsBenchmarkModalOpen(true)}
-      />
-
-      <LoadBenchmarkModal
-        isOpen={isBenchmarkModalOpen}
-        onClose={() => setIsBenchmarkModalOpen(false)}
-        employees={employees}
-        kiosks={kiosks}
-        workingData={workingData}
-        accessRules={accessRules}
-        isOnline={isOnline}
       />
 
       {showRulesModal && (

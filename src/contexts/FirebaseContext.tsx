@@ -23,17 +23,20 @@ import {
   ensureUserBootstrap,
   fetchAllFirestoreData,
   fetchAllFromCacheOnly,
+  getBundleModeStats,
   getLastSyncTimestampMs,
+  isBundleModeActive,
   LAST_SYNC_STORAGE_KEY,
   migrateNormalizedDatasetToFirestore,
+  migrateToBundlesFirestore,
   reconcileMonthEndPartnerHybridFirestore,
   saveBatchActivityToFirestore,
   saveWeekConfigFirestore,
   saveWeeklyPartnerReportCellFirestore,
+  type BundleModeStats,
 } from "../services/firestoreDb";
 import {
   buildDefaultWeekConfig,
-  buildNormalizedCollections,
   buildWeeklyPartnerReportDocId,
   computeCellEndingStock,
   computeWeeklyPartnerReportMonthTotals,
@@ -58,9 +61,6 @@ import {
   type WeeklyPartnerReportFsDoc,
   type WeeklyPartnerReportWeekCell,
 } from "../utils/firestoreNormalization";
-import { customFetch } from "../utils/api";
-import { waitIfLiveStressSignal } from "../utils/liveStress";
-import { SCRIPT_URL, DEFAULT_ACCESS_RULES } from "../utils/constants";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { cleanForMatch, extractExpFromLot } from "../utils/formatters";
 import {
@@ -108,6 +108,8 @@ interface FirebaseContextValue {
   migrationStage: string | null;
   syncMode: "full" | "delta" | "cache" | null;
   lastSyncAt: number | null;
+  isBundleMode: boolean;
+  bundleStats: BundleModeStats;
   needsRefresh: boolean;
   refreshReason: string | null;
   pendingOfflineCount: number;
@@ -120,8 +122,12 @@ interface FirebaseContextValue {
     dataset: NormalizedDataset,
     accessRules: Record<string, Record<string, boolean>>,
   ) => Promise<{ totalDocs: number }>;
+  migrateToBundles: () => Promise<{ bundleCount: number; totalItems: number; totalWrites: number }>;
   syncFromSourceToFirestore: () => Promise<{ totalDocs: number }>;
-  reloadFromFirestore: (options?: { forceFull?: boolean }) => Promise<NormalizedDataset | null>;
+  reloadFromFirestore: (options?: {
+    forceFull?: boolean;
+    skipNetworkIfFreshMs?: number;
+  }) => Promise<NormalizedDataset | null>;
   removeLocalFirestoreDocs: (colName: keyof NormalizedDataset, docIds: string[]) => void;
   applyLocalActivityPatch: (params: {
     kioskName: string;
@@ -217,6 +223,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [migrationStage, setMigrationStage] = useState<string | null>(null);
   const [syncMode, setSyncMode] = useState<"full" | "delta" | "cache" | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(() => getLastSyncTimestampMs());
+  const [bundleStats, setBundleStats] = useState<BundleModeStats>(() => getBundleModeStats());
+  const refreshBundleStats = useCallback(() => {
+    setBundleStats(getBundleModeStats());
+  }, []);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [refreshReason, setRefreshReason] = useState<string | null>(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState<number>(
@@ -299,7 +309,10 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const reloadFromFirestore = useCallback(
-    async (options?: { forceFull?: boolean }): Promise<NormalizedDataset | null> => {
+    async (options?: {
+      forceFull?: boolean;
+      skipNetworkIfFreshMs?: number;
+    }): Promise<NormalizedDataset | null> => {
       if (!options?.forceFull && reloadInFlightRef.current) {
         return reloadInFlightRef.current;
       }
@@ -317,6 +330,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             setIsFirestoreConnected(true);
             setNeedsRefresh(false);
             setRefreshReason(null);
+            refreshBundleStats();
             setFirestoreDataset(data.dataset);
             if (Object.keys(data.accessRules).length > 0) {
               setFirestoreAccessRules(data.accessRules);
@@ -365,7 +379,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ? ensureUserBootstrap(verifiedAdmin).catch(() => {})
               : Promise.resolve();
 
-          await Promise.all([waitIfLiveStressSignal("firestore"), bootstrapPromise]);
+          await bootstrapPromise;
           setFirestoreRulesAlert(null);
 
           const data = await fetchAllFirestoreData(verifiedAdmin, options);
@@ -382,6 +396,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             setIsFirestoreConnected(true);
           }
           setFirestoreDataset(data.dataset);
+          refreshBundleStats();
           if (Object.keys(data.accessRules).length > 0) {
             setFirestoreAccessRules(data.accessRules);
           }
@@ -549,7 +564,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ? rawHybrid
               : lotUpper.startsWith("PL52B") || lotUpper.startsWith("PJ52B")
                 ? "MADU 59"
-                : "ADV808";
+                : "UNKNOWN";
           const hybName = inferredHybrid.toUpperCase();
           const hybClean = cleanForMatch(hybName);
           let hyb = hybridByClean.get(hybClean);
@@ -756,6 +771,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           accessRules,
           (msg) => setMigrationStage(msg),
         );
+        refreshBundleStats();
         await reloadFromFirestore();
         return res;
       } finally {
@@ -763,83 +779,46 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setMigrationStage(null);
       }
     },
-    [reloadFromFirestore],
+    [refreshBundleStats, reloadFromFirestore],
   );
 
-  const syncFromSourceToFirestore = useCallback(async (): Promise<{ totalDocs: number }> => {
-    if (isLocalDbOnlyMode()) {
-      setIsMigrating(true);
-      setMigrationStage("Memuat ulang database lokal...");
-      try {
-        const loaded = await reloadFromFirestore({ forceFull: true });
-        const ds = loaded || firestoreDatasetRef.current || EMPTY_DATASET;
-        const totalDocs =
-          ds.employees.length +
-          ds.partners.length +
-          ds.hybrids.length +
-          ds.lots.length +
-          ds.dr_shipments.length +
-          ds.opname_logs.length +
-          (ds.week_configs?.length || 0) +
-          (ds.weekly_commitments?.length || 0) +
-          (ds.weekly_partner_reports?.length || 0);
-        return { totalDocs };
-      } finally {
-        setIsMigrating(false);
-        setMigrationStage(null);
-      }
-    }
+  const migrateToBundles = useCallback(async () => {
+    const current = isLocalDbOnlyMode() ? null : auth?.currentUser || null;
     setIsMigrating(true);
-    setMigrationStage("Menarik database dari Google Sheets...");
+    setMigrationStage("Menyiapkan pengemasan data ke bundel hemat kuota...");
     try {
-      const resp = await customFetch(`${SCRIPT_URL}?action=getInitialData&user=adityahead`);
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status} saat menarik database sumber.`);
-      }
-      const json = await resp.json();
-      if (json?.status !== "success" || !json?.data) {
-        throw new Error(json?.message || "Respon database sumber tidak valid.");
-      }
-
-      const src = json.data;
-      const srcEmployees = Array.isArray(src.employees) ? src.employees : [];
-      const srcChannels = Array.isArray(src.channels) ? src.channels : [];
-      const srcWorking = Array.isArray(src.workingData) ? src.workingData : [];
-      const srcDr = Array.isArray(src.drSalesData) ? src.drSalesData : [];
-      if (
-        srcEmployees.length === 0 &&
-        srcChannels.length === 0 &&
-        srcWorking.length === 0 &&
-        srcDr.length === 0
-      ) {
-        throw new Error(
-          "Database sumber (Google Sheets / lokal) kosong — sinkronisasi dibatalkan agar data Firestore tidak terhapus.",
-        );
-      }
-
-      setMigrationStage("Menormalisasi struktur data untuk Firestore...");
-      const normalized = buildNormalizedCollections({
-        employees: srcEmployees,
-        kiosks: srcChannels,
-        workingRows: srcWorking,
-        drSalesRows: srcDr,
-      });
-
-      const rules =
-        src.accessRules && Object.keys(src.accessRules).length > 0
-          ? src.accessRules
-          : DEFAULT_ACCESS_RULES;
-
-      const current = auth?.currentUser || null;
-      const res = await migrateNormalizedDatasetToFirestore(
+      const res = await migrateToBundlesFirestore(
         current,
-        normalized,
-        rules,
+        firestoreDatasetRef.current,
+        firestoreAccessRules,
         (msg) => setMigrationStage(msg),
-        { replaceStale: true },
       );
-      await reloadFromFirestore({ forceFull: true });
+      refreshBundleStats();
+      await reloadFromFirestore();
       return res;
+    } finally {
+      setIsMigrating(false);
+      setMigrationStage(null);
+    }
+  }, [firestoreAccessRules, refreshBundleStats, reloadFromFirestore]);
+
+  const syncFromSourceToFirestore = useCallback(async (): Promise<{ totalDocs: number }> => {
+    setIsMigrating(true);
+    setMigrationStage("Memuat ulang database Firebase Firestore...");
+    try {
+      const loaded = await reloadFromFirestore({ forceFull: true });
+      const ds = loaded || firestoreDatasetRef.current || EMPTY_DATASET;
+      const totalDocs =
+        ds.employees.length +
+        ds.partners.length +
+        ds.hybrids.length +
+        ds.lots.length +
+        ds.dr_shipments.length +
+        ds.opname_logs.length +
+        (ds.week_configs?.length || 0) +
+        (ds.weekly_commitments?.length || 0) +
+        (ds.weekly_partner_reports?.length || 0);
+      return { totalDocs };
     } finally {
       setIsMigrating(false);
       setMigrationStage(null);
@@ -855,7 +834,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     (async () => {
       try {
-        const loaded = await reloadFromFirestore();
+        const loaded = await reloadFromFirestore(
+          isAuthorizedFirebase ? undefined : { skipNetworkIfFreshMs: 15 * 60 * 1000 },
+        );
         if (cancelled || !loaded) return;
       } catch (err) {
         console.error("Failed to initialize Firestore data:", err);
@@ -1257,6 +1238,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       migrationStage,
       syncMode,
       lastSyncAt,
+      isBundleMode: bundleStats.active || isBundleModeActive(),
+      bundleStats,
       needsRefresh,
       refreshReason,
       pendingOfflineCount,
@@ -1266,6 +1249,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       connectGoogle,
       disconnectGoogle,
       migrateDatasetToFirestore,
+      migrateToBundles,
       syncFromSourceToFirestore,
       reloadFromFirestore,
       removeLocalFirestoreDocs,
@@ -1299,6 +1283,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       migrationStage,
       syncMode,
       lastSyncAt,
+      bundleStats,
       needsRefresh,
       refreshReason,
       pendingOfflineCount,
@@ -1308,6 +1293,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       connectGoogle,
       disconnectGoogle,
       migrateDatasetToFirestore,
+      migrateToBundles,
       syncFromSourceToFirestore,
       reloadFromFirestore,
       removeLocalFirestoreDocs,

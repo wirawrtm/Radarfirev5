@@ -107,8 +107,6 @@ export interface TempTabProps {
   filterBelowMonth?: string;
   setFilterBelowMonth?: (month: string) => void;
   monthOptions?: string[];
-  isLiveStressActive?: boolean;
-  onTriggerSimulasi200Users?: () => void;
 }
 
 type CollectionKey =
@@ -214,8 +212,6 @@ export const TempTab: React.FC<TempTabProps> = ({
   filterBelowMonth = "All",
   setFilterBelowMonth,
   monthOptions = [],
-  isLiveStressActive = false,
-  onTriggerSimulasi200Users,
 }) => {
   const [isMonthDropdownOpen, setIsMonthDropdownOpen] = useState(false);
   const monthDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -288,6 +284,9 @@ export const TempTab: React.FC<TempTabProps> = ({
     firestoreRulesAlert,
     isLoadingFirestore,
     isMigrating,
+    migrationStage,
+    isBundleMode,
+    bundleStats,
     isOnline,
     lastSyncAt,
     needsRefresh,
@@ -297,6 +296,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     connectGoogle,
     disconnectGoogle,
     migrateDatasetToFirestore,
+    migrateToBundles,
     reloadFromFirestore,
     removeLocalFirestoreDocs,
     syncOfflineQueueNow,
@@ -511,14 +511,6 @@ export const TempTab: React.FC<TempTabProps> = ({
 
   // 1. COLLECTION: employees (doc_id: EMP-xxx — Login Auth, 2 Divisi Sales, & Downline Hierarchy)
   const { employeesCol, empByClean, empById } = useMemo(() => {
-    const readPwdMap = (): Record<string, string> => {
-      try {
-        return JSON.parse(localStorage.getItem("radar_emp_passwords") || "{}");
-      } catch {
-        return {};
-      }
-    };
-    const pwdMap = readPwdMap();
 
     const getRoleLevel = (posRaw: string, rawLvl: any): number => {
       const p = String(posRaw || "").toLowerCase();
@@ -564,7 +556,7 @@ export const TempTab: React.FC<TempTabProps> = ({
             : toStrictDivision(e.division_group || position);
         const uname = String(e.username || "").trim().toLowerCase();
         const fsPwd = (e as any).password ? String((e as any).password).trim() : "";
-        const resolvedPwd = fsPwd || e._password || pwdMap[e.doc_id] || pwdMap[uname] || "123";
+        const resolvedPwd = fsPwd || e._password || "";
         const matchedRaw = rawById.get(e.doc_id) || {
           doc_id: e.doc_id,
           name: e.full_name,
@@ -627,7 +619,7 @@ export const TempTab: React.FC<TempTabProps> = ({
         return {
           doc_id,
           username: uname,
-          password: pwdMap[doc_id] || pwdMap[uname] || String(e.password || "123").trim(),
+          password: String(e.password || "").trim(),
           full_name: String(e.name || "").trim(),
           position,
           role_level,
@@ -954,7 +946,7 @@ export const TempTab: React.FC<TempTabProps> = ({
 
       drDocs.push({
         doc_id: padId("DR", drDocs.length + 1, 4),
-        shipping_date: shipping_date || "2026-01-01",
+        shipping_date: shipping_date || "-",
         partner_id: partner ? partner.doc_id : null,
         lot_no,
         sku: String(d.sku || "").trim(),
@@ -2133,7 +2125,7 @@ export const TempTab: React.FC<TempTabProps> = ({
         const qty = Number(getVal(row, ["shipped_qty_kg", "qty", "quantity", "kg", "volume"])) || 0;
         const drDate = formatCellDate(getVal(row, ["shipping_date", "dr_date", "drdate", "tanggal_kirim", "date"]));
         const expDate = formatCellDate(getVal(row, ["exp_date", "expired", "exp", "kadaluarsa"]));
-        const hybrid = String(getVal(row, ["hybrid", "varietas", "material", "produk"]) || "ADV808").trim().toUpperCase();
+        const hybrid = String(getVal(row, ["hybrid", "varietas", "material", "produk"]) || "").trim().toUpperCase();
         const sku = String(getVal(row, ["sku", "kode_sku", "item_code", "material_code"]) || "").trim().toUpperCase();
         const cropsRaw = String(getVal(row, ["crops", "crop", "division", "divisi"]) || defaultStrictDivision);
 
@@ -2196,16 +2188,19 @@ export const TempTab: React.FC<TempTabProps> = ({
     const XLSX = await import("xlsx");
     const samplePartner =
       partnersCol.find((p) => effectiveDivision === "All" || p.division_group === effectiveDivision)?.partner_name ||
-      "PT KHARISMA EKA PUTRA";
+      "";
+    const sampleHybrid =
+      hybridsCol.find((h) => effectiveDivision === "All" || h.crop_type === effectiveDivision)?.hybrid_name ||
+      "";
     const sample = [
       {
-        shipping_date: "2026-05-12",
+        shipping_date: new Date().toISOString().slice(0, 10),
         nama_partner: samplePartner,
-        lot_no: "NLE1B1099",
-        sku: "5 KG",
-        exp_date: "2027-05-12",
-        shipped_qty_kg: 500,
-        hybrid: defaultStrictDivision === "Vegetables" ? "LAVANTA" : "ADV808",
+        lot_no: "",
+        sku: "",
+        exp_date: "",
+        shipped_qty_kg: 0,
+        hybrid: sampleHybrid,
         crops: defaultStrictDivision,
       },
     ];
@@ -2653,7 +2648,7 @@ export const TempTab: React.FC<TempTabProps> = ({
       return {
         _draftId,
         username: "",
-        password: "123",
+        password: "",
         full_name: "",
         position: "Business Solution",
         role_level: 1,
@@ -2894,23 +2889,11 @@ export const TempTab: React.FC<TempTabProps> = ({
             division_group: d.division_group || defaultStrictDivision,
             province: d.province || "-",
             area: d.area || d.province || "-",
-            password: d.password || "123",
+            password: String(d.password || "").trim(),
           })),
           fsEmployees,
         );
         savedCount = creds.length;
-        try {
-          const savedMap = JSON.parse(localStorage.getItem("radar_emp_passwords") || "{}");
-          creds.forEach((c) => {
-            if (c.password) {
-              savedMap[c.doc_id] = c.password;
-              if (c.username) savedMap[c.username] = c.password;
-            }
-          });
-          localStorage.setItem("radar_emp_passwords", JSON.stringify(savedMap));
-        } catch {
-          // ignore localStorage quota
-        }
       }
 
       await reloadFromFirestore();
@@ -3358,7 +3341,7 @@ export const TempTab: React.FC<TempTabProps> = ({
     return {
       doc_id: row.doc_id,
       username: row.username || "",
-      password: row.password || "123",
+      password: row.password || "",
       full_name: row.full_name || "",
       position: row.position || "Business Solution",
       role_level: Number(row.role_level) || 1,
@@ -4130,18 +4113,6 @@ export const TempTab: React.FC<TempTabProps> = ({
             firebaseUser,
           );
           updatedCount = creds.length;
-          try {
-            const savedMap = JSON.parse(localStorage.getItem("radar_emp_passwords") || "{}");
-            creds.forEach((c) => {
-              if (c.password) {
-                savedMap[c.doc_id] = c.password;
-                if (c.username) savedMap[c.username] = c.password;
-              }
-            });
-            localStorage.setItem("radar_emp_passwords", JSON.stringify(savedMap));
-          } catch {
-            // ignore localStorage quota
-          }
         }
 
         await reloadFromFirestore();
@@ -4391,6 +4362,30 @@ export const TempTab: React.FC<TempTabProps> = ({
               <span className="text-[11px] font-semibold text-[#434655]">
                 Hemat Kuota 200+ User
               </span>
+              {isBundleMode ? (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-100 border border-emerald-200 text-emerald-900 text-[11px] font-bold"
+                  title="Data dikemas per bundel sehingga Full Sync hanya ~120 read dan Delta Refresh cukup 1 read"
+                >
+                  <span className="material-symbols-outlined text-[13px] text-emerald-700">inventory_2</span>
+                  Bundel Aktif: {bundleStats.bundleCount} dok ({bundleStats.totalItems.toLocaleString("id-ID")} baris)
+                </span>
+              ) : (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold"
+                  title="Klik Aktifkan Mode Bundel untuk memangkas pemakaian baca hingga ~97%"
+                >
+                  Mode Standar (per baris)
+                </span>
+              )}
+              {isLocalDbOnlyMode() && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-100 border border-indigo-200 text-indigo-900 text-[11px] font-semibold"
+                  title="Mode Local DB aktif di src/localMode.ts (tidak memakan kuota Firebase)"
+                >
+                  Local DB
+                </span>
+              )}
               {lastSyncAt && (
                 <span className="text-[11px] text-[#747687] font-mono">
                   · Sinkron:{" "}
@@ -4415,6 +4410,11 @@ export const TempTab: React.FC<TempTabProps> = ({
                 </span>
               )}
             </div>
+            {isMigrating && migrationStage && (
+              <p className="text-[11px] font-medium text-[#154be2] font-mono">
+                {migrationStage}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 lg:justify-end">
@@ -4511,25 +4511,6 @@ export const TempTab: React.FC<TempTabProps> = ({
               </div>
             )}
 
-            {onTriggerSimulasi200Users && (
-              <button
-                type="button"
-                onClick={onTriggerSimulasi200Users}
-                className={`h-9 px-3 gap-1.5 inline-flex items-center justify-center rounded-xl border shadow-2xs text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  isLiveStressActive
-                    ? "bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-400"
-                    : "bg-white hover:bg-[#eef2ff] text-[#154be2] border-[#cfd8ff]"
-                }`}
-                title="Simulasi 200 pengguna bersamaan dalam mode ringan & hemat kuota"
-              >
-                <span className="material-symbols-outlined text-[16px]">
-                  {isLiveStressActive ? "bolt" : "speed"}
-                </span>
-                <span>
-                  {isLiveStressActive ? "Simulasi 200 User Aktif" : "Simulasi 200 User"}
-                </span>
-              </button>
-            )}
 
             {pendingOfflineCount > 0 && isOnline && (
               <button
@@ -4623,6 +4604,33 @@ export const TempTab: React.FC<TempTabProps> = ({
             >
               <span className="material-symbols-outlined text-[15px] text-emerald-600">sync</span>
               Muat Ulang Penuh
+            </button>
+            <button
+              type="button"
+              disabled={isLoadingFirestore || isMigrating || (!isOnline && !isLocalDbOnlyMode())}
+              onClick={async () => {
+                try {
+                  const res = await migrateToBundles();
+                  showToast(
+                    `Mode Bundel aktif! ${res.totalItems.toLocaleString("id-ID")} baris dikemas ke ${res.bundleCount} bundel (koleksi lama tetap aman sebagai backup).`,
+                  );
+                } catch (err: any) {
+                  showToast(err?.message || "Gagal mengemas data ke Mode Bundel.");
+                }
+              }}
+              className={`h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                isBundleMode
+                  ? "bg-emerald-50 border-emerald-200 hover:bg-emerald-100 text-emerald-800"
+                  : "bg-[#154be2] border-[#154be2] hover:bg-[#154be2]/90 text-white shadow-sm"
+              }`}
+              title="Kemas seluruh koleksi ke dokumen radar_bundles (~120 dokumen) tanpa menghapus koleksi lama sebagai backup, menghemat ~97% kuota baca Firebase."
+            >
+              <span className="material-symbols-outlined text-[15px]">inventory_2</span>
+              {isMigrating
+                ? "Mengemas..."
+                : isBundleMode
+                  ? "Perbarui Bundel"
+                  : "Aktifkan Mode Bundel"}
             </button>
             {!isLocalDbOnlyMode() && (
               <>
@@ -7124,7 +7132,7 @@ export const TempTab: React.FC<TempTabProps> = ({
                               password: e.target.value,
                             })
                           }
-                          placeholder="123"
+                          placeholder="Password"
                           className="h-8 w-20 bg-white border border-emerald-300 focus:border-primary rounded-lg px-2 text-[11px] font-semibold outline-none"
                         />
                       </td>
@@ -7459,7 +7467,7 @@ export const TempTab: React.FC<TempTabProps> = ({
                         <td className="py-2.5 px-4 font-bold">{renderPkBadge(e.doc_id, "employees")}</td>
                         <td className="py-2.5 px-4 text-[#434655]">{e.username}</td>
                         <td className="py-2.5 px-4 text-[#434655] font-mono">
-                          {e.password || "123"}
+                          {e.password || "-"}
                         </td>
                         <td className="py-2.5 px-4 font-sans font-semibold">{e.full_name}</td>
                         <td className="py-2.5 px-4 font-sans text-primary font-medium">

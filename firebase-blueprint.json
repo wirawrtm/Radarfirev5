@@ -266,6 +266,34 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["doc_id", "user_key", "display_name", "position", "division_group", "login_method", "login_count", "last_login_at", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "RadarBundle": {
+      "title": "RadarBundle",
+      "description": "Sharded bundle document storing up to 150 records of a single collection in an items map keyed by doc_id to cut Firestore read billing by ~97%.",
+      "type": "object",
+      "properties": {
+        "doc_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "col": {
+          "type": "string",
+          "enum": [
+            "access_rules",
+            "employees",
+            "partners",
+            "hybrids",
+            "lots",
+            "dr_shipments",
+            "opname_logs",
+            "week_configs",
+            "weekly_commitments",
+            "weekly_partner_reports"
+          ]
+        },
+        "items": { "type": "object" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["doc_id", "col", "items", "ownerUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -320,6 +348,10 @@
     "/login_logs/{logId}": {
       "schema": { "$ref": "#/entities/LoginLog" },
       "description": "Lightweight 1-doc-per-user login activity tracker loaded lazily on demand."
+    },
+    "/radar_bundles/{bundleId}": {
+      "schema": { "$ref": "#/entities/RadarBundle" },
+      "description": "Sharded bundle documents storing grouped records keyed by doc_id for quota-efficient reads and delta sync."
     }
   }
 }

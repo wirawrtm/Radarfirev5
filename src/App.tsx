@@ -16,6 +16,9 @@ import {
 import { hydrateDashboardFromNormalized } from "./utils/firestoreNormalization";
 import { isBootstrappedAdminEmail, isFirestoreQuotaError } from "./firebase";
 
+const SESSION_DURATION_MS = 60 * 60 * 1000; // 1 jam
+const SESSION_EXPIRES_KEY = "radar_session_expires_at";
+
 const PUBLIC_VIEWER_SESSION = {
   name: "RADAR User",
   position: "Business Analyst",
@@ -42,9 +45,12 @@ export default function App() {
   const [userData, setUserData] = useState<any>(() => {
     try {
       const savedDate = localStorage.getItem("radar_session_date");
-      if (savedDate && savedDate !== getLocalDateKey()) {
+      const savedExpiresAt = Number(localStorage.getItem(SESSION_EXPIRES_KEY) || "0");
+      const isExpiredByTime = Boolean(savedExpiresAt && Date.now() >= savedExpiresAt);
+      if ((savedDate && savedDate !== getLocalDateKey()) || isExpiredByTime) {
         localStorage.removeItem("radar_user_session");
         localStorage.removeItem("radar_session_date");
+        localStorage.removeItem(SESSION_EXPIRES_KEY);
         clearLoginActivityThrottle();
         return PUBLIC_VIEWER_SESSION;
       }
@@ -53,10 +59,14 @@ export default function App() {
         const parsed = JSON.parse(session);
         const u = String(parsed?.user || "").trim();
         if (parsed && !parsed.isPublic && u && !isBootstrappedAdminEmail(u)) {
+          if (!savedExpiresAt) {
+            localStorage.setItem(SESSION_EXPIRES_KEY, String(Date.now() + SESSION_DURATION_MS));
+          }
           return { ...parsed, isPublic: false };
         }
         localStorage.removeItem("radar_user_session");
         localStorage.removeItem("radar_session_date");
+        localStorage.removeItem(SESSION_EXPIRES_KEY);
       }
     } catch (e) {
       console.error("Failed to load user session", e);
@@ -143,6 +153,7 @@ export default function App() {
         const empSession = { ...session, isPublic: false };
         localStorage.setItem("radar_user_session", JSON.stringify(empSession));
         localStorage.setItem("radar_session_date", getLocalDateKey());
+        localStorage.setItem(SESSION_EXPIRES_KEY, String(Date.now() + SESSION_DURATION_MS));
         localStorage.removeItem("radar_logged_out");
         setMidnightLogoutNotice(null);
         setActiveTab("overview");
@@ -161,6 +172,7 @@ export default function App() {
       } else {
         localStorage.removeItem("radar_user_session");
         localStorage.removeItem("radar_session_date");
+        localStorage.removeItem(SESSION_EXPIRES_KEY);
         localStorage.setItem("radar_logged_out", "true");
         setActiveTab("overview");
         setFilterBelowCrop("All");
@@ -171,7 +183,7 @@ export default function App() {
     setUserData(PUBLIC_VIEWER_SESSION);
   }, [firebaseUser]);
 
-  const handleLogout = useCallback((options?: { reason?: "midnight" | "manual" }) => {
+  const handleLogout = useCallback((options?: { reason?: "midnight" | "timeout" | "manual" }) => {
     handleLoginState(null);
     clearLoginActivityThrottle();
     disconnectGoogle().catch(() => {});
@@ -185,7 +197,11 @@ export default function App() {
         ? { ...firestoreAccessRules }
         : { ...DEFAULT_ACCESS_RULES },
     );
-    if (options?.reason === "midnight") {
+    if (options?.reason === "timeout") {
+      setMidnightLogoutNotice(
+        "Sesi Anda telah berakhir otomatis setelah 1 jam. Silakan pilih kembali User ID Anda.",
+      );
+    } else if (options?.reason === "midnight") {
       setMidnightLogoutNotice(
         "Sesi Anda telah otomatis logout pada pukul 00:00 (pergantian hari). Silakan pilih kembali User ID Anda.",
       );
@@ -328,19 +344,7 @@ export default function App() {
           (e: any) => String(e.user || "").trim().toLowerCase() === rawUser,
         );
         if (!emp) return { emp: null, dbPassword: "" };
-        let resolvedPwd = String(emp.password || "123").trim();
-        if (!emp.hasFirestorePassword) {
-          try {
-            const savedMap = JSON.parse(localStorage.getItem("radar_emp_passwords") || "{}");
-            const localOverride =
-              savedMap[emp.doc_id] ||
-              savedMap[String(emp.user || "").toLowerCase()] ||
-              savedMap[cleanForMatch(emp.name || "")];
-            if (localOverride) resolvedPwd = String(localOverride).trim();
-          } catch {
-            // ignore storage errors
-          }
-        }
+        const resolvedPwd = emp.hasFirestorePassword ? String(emp.password || "").trim() : "";
         return { emp, dbPassword: resolvedPwd };
       };
 
@@ -428,18 +432,23 @@ export default function App() {
     if (!isAuthReady) return;
 
     let savedDate = "";
+    let savedExpiresAt = 0;
     try {
       savedDate = localStorage.getItem("radar_session_date") || "";
+      savedExpiresAt = Number(localStorage.getItem(SESSION_EXPIRES_KEY) || "0");
     } catch {
       savedDate = "";
+      savedExpiresAt = 0;
     }
     const todayKey = getLocalDateKey();
     const isExpiredPrevDay = Boolean(savedDate && savedDate !== todayKey);
+    const isExpiredByTime = Boolean(savedExpiresAt && Date.now() >= savedExpiresAt);
 
-    if (isExpiredPrevDay) {
+    if (isExpiredPrevDay || isExpiredByTime) {
       try {
         localStorage.removeItem("radar_user_session");
         localStorage.removeItem("radar_session_date");
+        localStorage.removeItem(SESSION_EXPIRES_KEY);
       } catch {
         // ignore storage quota
       }
@@ -447,7 +456,9 @@ export default function App() {
       disconnectGoogle().catch(() => {});
       setUserData(PUBLIC_VIEWER_SESSION);
       setMidnightLogoutNotice(
-        "Sesi hari sebelumnya telah otomatis logout pada pukul 00:00. Silakan pilih kembali User ID Anda.",
+        isExpiredByTime && !isExpiredPrevDay
+          ? "Sesi Anda telah berakhir otomatis setelah 1 jam. Silakan pilih kembali User ID Anda."
+          : "Sesi hari sebelumnya telah otomatis logout pada pukul 00:00. Silakan pilih kembali User ID Anda.",
       );
       setIsCheckingSession(false);
       return;
@@ -457,6 +468,9 @@ export default function App() {
     if (currentUser && !currentUser.isPublic) {
       try {
         localStorage.setItem("radar_session_date", todayKey);
+        if (!savedExpiresAt) {
+          localStorage.setItem(SESSION_EXPIRES_KEY, String(Date.now() + SESSION_DURATION_MS));
+        }
       } catch {
         // ignore storage quota
       }
@@ -465,18 +479,31 @@ export default function App() {
     setIsCheckingSession(false);
   }, [isAuthReady, disconnectGoogle]);
 
-  // Auto-logout otomatis tepat jam 00:00 (pergantian hari lokal)
+  // Auto-logout otomatis setelah 1 jam & saat pergantian hari (pukul 00:00)
   const activeSessionDateRef = useRef<string>(getLocalDateKey());
   useEffect(() => {
     let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+    let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const performMidnightCheck = () => {
+    const performSessionCheck = () => {
       const todayKey = getLocalDateKey();
       let savedDate = "";
+      let savedExpiresAt = 0;
       try {
         savedDate = localStorage.getItem("radar_session_date") || "";
+        savedExpiresAt = Number(localStorage.getItem(SESSION_EXPIRES_KEY) || "0");
       } catch {
         savedDate = "";
+        savedExpiresAt = 0;
+      }
+
+      const currentUser = userDataRef.current;
+      const isLoggedInUser = Boolean(currentUser && !currentUser.isPublic);
+      const isExpiredByTime = Boolean(isLoggedInUser && savedExpiresAt && Date.now() >= savedExpiresAt);
+
+      if (isExpiredByTime) {
+        handleLogout({ reason: "timeout" });
+        return;
       }
 
       const dayChanged = todayKey !== activeSessionDateRef.current;
@@ -484,12 +511,12 @@ export default function App() {
 
       if (dayChanged || storedExpired) {
         activeSessionDateRef.current = todayKey;
-        const currentUser = userDataRef.current;
-        if (currentUser && !currentUser.isPublic) {
+        if (isLoggedInUser) {
           handleLogout({ reason: "midnight" });
         } else {
           try {
             localStorage.removeItem("radar_session_date");
+            localStorage.removeItem(SESSION_EXPIRES_KEY);
           } catch {
             // ignore
           }
@@ -513,15 +540,43 @@ export default function App() {
       );
       const ms = Math.max(1000, nextMidnight.getTime() - now.getTime());
       midnightTimer = setTimeout(() => {
-        performMidnightCheck();
+        performSessionCheck();
       }, ms);
     };
 
+    const scheduleSessionExpiry = () => {
+      if (expiryTimer) clearTimeout(expiryTimer);
+      if (!userData || userData.isPublic) return;
+      let savedExpiresAt = 0;
+      try {
+        savedExpiresAt = Number(localStorage.getItem(SESSION_EXPIRES_KEY) || "0");
+      } catch {
+        savedExpiresAt = 0;
+      }
+      if (!savedExpiresAt) {
+        savedExpiresAt = Date.now() + SESSION_DURATION_MS;
+        try {
+          localStorage.setItem(SESSION_EXPIRES_KEY, String(savedExpiresAt));
+        } catch {
+          // ignore
+        }
+      }
+      const remainingMs = savedExpiresAt - Date.now();
+      if (remainingMs <= 0) {
+        handleLogout({ reason: "timeout" });
+        return;
+      }
+      expiryTimer = setTimeout(() => {
+        performSessionCheck();
+      }, remainingMs + 250);
+    };
+
     scheduleNextMidnight();
-    const intervalId = setInterval(performMidnightCheck, 60 * 1000);
+    scheduleSessionExpiry();
+    const intervalId = setInterval(performSessionCheck, 30 * 1000);
     const onResume = () => {
       if (typeof document === "undefined" || document.visibilityState !== "hidden") {
-        performMidnightCheck();
+        performSessionCheck();
       }
     };
     window.addEventListener("focus", onResume);
@@ -529,11 +584,12 @@ export default function App() {
 
     return () => {
       if (midnightTimer) clearTimeout(midnightTimer);
+      if (expiryTimer) clearTimeout(expiryTimer);
       clearInterval(intervalId);
       window.removeEventListener("focus", onResume);
       document.removeEventListener("visibilitychange", onResume);
     };
-  }, [handleLogout]);
+  }, [handleLogout, userData]);
 
   // Pencatat "terakhir aktif" (last_active_at) super hemat kuota (maks 1x write / 15 menit per user)
   const lastActivityPingRef = useRef<number>(0);
@@ -598,272 +654,106 @@ export default function App() {
     <div className="min-h-screen supports-[min-height:100dvh]:min-h-[100dvh] md:h-screen md:overflow-hidden bg-[#fbf8ff] font-sans selection:bg-[#edecff] text-[#181a2c] flex flex-col md:flex-row w-full mx-auto relative">
       {/* Sidebar Desktop */}
       {!isFullscreen && (
-      <div
-        className={`hidden md:flex flex-col ${
+      <aside
+        aria-label="Navigasi Utama"
+        className={`hidden md:flex flex-col shrink-0 ${
           isSidebarExpanded ? "w-20 lg:w-64" : "w-20"
-        } bg-gradient-to-b from-[#eef3ff] via-[#f6f8ff] to-white border-r border-[#154be2]/12 h-screen sticky top-0 z-50 transition-[width] duration-200 left-0`}
+        } bg-gradient-to-b from-[#eef3ff] via-[#f6f8ff] to-white border-r border-[#154be2]/12 h-screen sticky top-0 z-50 transition-[width] duration-200 left-0 select-none`}
       >
-        <div
-          onClick={() => setIsSidebarExpanded(!isSidebarExpanded)}
-          className="flex items-center justify-center lg:justify-start gap-4 h-24 px-0 lg:px-8 border-b border-[#154be2]/10 cursor-pointer hover:bg-white/40 transition-colors"
+        <button
+          type="button"
+          onClick={() => setIsSidebarExpanded((prev) => !prev)}
+          title={isSidebarExpanded ? "Perkecil Menu Samping" : "Perluas Menu Samping"}
+          aria-label={isSidebarExpanded ? "Perkecil Menu Samping" : "Perluas Menu Samping"}
+          className={`flex items-center shrink-0 h-20 border-b border-[#154be2]/10 cursor-pointer hover:bg-white/60 transition-colors w-full ${
+            isSidebarExpanded
+              ? "justify-center lg:justify-start lg:px-4 lg:gap-3"
+              : "justify-center px-0"
+          }`}
         >
-          <div className="size-12 shrink-0 bg-gradient-to-br from-[#154be2] to-cyan-400 rounded-xl flex flex-col items-center justify-center shadow-[0_4px_16px_rgba(21,75,226,0.25)] py-1">
+          <div className="size-11 shrink-0 bg-gradient-to-br from-[#154be2] to-cyan-400 rounded-[14px] flex flex-col items-center justify-center shadow-[0_4px_14px_rgba(21,75,226,0.28)]">
             <AdvantaLogo
-              className="size-7"
+              className="size-6"
               showText
               textClassName="text-[7px] font-extrabold text-white uppercase tracking-[0.14em] leading-none mt-0.5"
             />
           </div>
-          <span
-            className={`font-display font-extrabold text-lg hidden tracking-tight text-[#154be2] ${
-              isSidebarExpanded ? "lg:block" : ""
-            }`}
-          >
-            RADAR ADVANTA
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-2.5 mt-6 px-2.5 lg:px-4 flex-1">
-          {hasHomeTab ? (
-            <button
-              onClick={() => setActiveTab("home")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all duration-200 cursor-pointer ${
-                activeTab === "home"
-                  ? "bg-gradient-to-r from-[#154be2] to-cyan-500 text-white font-extrabold shadow-[0_6px_20px_rgba(21,75,226,0.3)] ring-1 ring-[#154be2]/20 scale-[1.02]"
-                  : "bg-gradient-to-r from-[#154be2]/10 to-cyan-400/10 hover:from-[#154be2]/15 hover:to-cyan-400/15 text-[#154be2] border border-[#154be2]/20 font-bold"
-              }`}
-            >
-              <span className="material-symbols-outlined ml-0 lg:ml-4">
-                edit_note
-              </span>
-              <span
-                className={`font-extrabold text-xs hidden ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Input Activity
-              </span>
-            </button>
-          ) : hasOverviewTab ? (
-            <button
-              onClick={() => setActiveTab("overview")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all duration-200 cursor-pointer ${
-                activeTab === "overview"
-                  ? "bg-gradient-to-r from-[#154be2] to-cyan-500 text-white font-extrabold shadow-[0_6px_20px_rgba(21,75,226,0.3)] ring-1 ring-[#154be2]/20 scale-[1.02]"
-                  : "bg-gradient-to-r from-[#154be2]/10 to-cyan-400/10 hover:from-[#154be2]/15 hover:to-cyan-400/15 text-[#154be2] border border-[#154be2]/20 font-bold"
-              }`}
-            >
-              <span className="material-symbols-outlined ml-0 lg:ml-4">
-                analytics
-              </span>
-              <span
-                className={`font-extrabold text-xs hidden ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Executive Overview
-              </span>
-            </button>
-          ) : null}
-
-          <div className="h-[1px] bg-[#154be2]/10 my-1 lg:mx-2" />
-
-          {hasDirectorTab && (
-            <button
-              onClick={() => setActiveTab("director")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
-                activeTab === "director"
-                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
-                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
-              }`}
-            >
-              <span
-                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "director" ? "font-normal" : ""}`}
-              >
-                workspace_premium
-              </span>
-              <span
-                className={`font-semibold text-xs hidden whitespace-nowrap ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Ringkasan Direktur
-              </span>
-            </button>
+          {isSidebarExpanded && (
+            <span className="font-display font-extrabold text-base hidden lg:block tracking-tight text-[#154be2] whitespace-nowrap">
+              RADAR ADVANTA
+            </span>
           )}
+        </button>
 
-          {hasOverviewTab && (
-            <button
-              onClick={() => setActiveTab("overview")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
-                activeTab === "overview"
-                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
-                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
-              }`}
-            >
-              <span
-                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "overview" ? "font-normal" : ""}`}
-              >
-                analytics
-              </span>
-              <span
-                className={`font-semibold text-xs hidden ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Executive Overview
-              </span>
-            </button>
-          )}
-
-
-          {hasPartnerTab && (
-            <button
-              onClick={() => setActiveTab("partner")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
-                activeTab === "partner"
-                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
-                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
-              }`}
-            >
-              <span
-                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "partner" ? "font-normal" : ""}`}
-              >
-                handshake
-              </span>
-              <span
-                className={`font-semibold text-xs hidden ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Data Partner
-              </span>
-            </button>
-          )}
-
-          {hasStockTab && (
-            <button
-              onClick={() => setActiveTab("summary")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
-                activeTab === "summary"
-                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
-                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
-              }`}
-            >
-              <span
-                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "summary" ? "font-normal" : ""}`}
-              >
-                donut_large
-              </span>
-              <span
-                className={`font-semibold text-xs hidden ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Stock Summary
-              </span>
-            </button>
-          )}
-
-          {hasPogTab && (
-            <button
-              onClick={() => setActiveTab("pog")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
-                activeTab === "pog"
-                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
-                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
-              }`}
-            >
-              <span
-                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "pog" ? "font-normal" : ""}`}
-              >
-                trending_up
-              </span>
-              <span
-                className={`font-semibold text-xs hidden ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                POG Tracking
-              </span>
-            </button>
-          )}
-
-          {hasWeeklyTab && (
-            <button
-              onClick={() => setActiveTab("weekly")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
-                activeTab === "weekly"
-                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
-                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
-              }`}
-            >
-              <span
-                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "weekly" ? "font-normal" : ""}`}
-              >
-                calendar_view_week
-              </span>
-              <span
-                className={`font-semibold text-xs hidden whitespace-nowrap ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Weekly Monitor
-              </span>
-            </button>
-          )}
-
-          {hasTempTab && (
-            <button
-              onClick={() => setActiveTab("temp")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
-                activeTab === "temp"
-                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
-                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
-              }`}
-            >
-              <span
-                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "temp" ? "font-normal" : ""}`}
-              >
-                database
-              </span>
-              <span
-                className={`font-semibold text-xs hidden ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Database
-              </span>
-            </button>
-          )}
-
-          {hasLotAdjustmentTab && (
-            <button
-              onClick={() => setActiveTab("lot_adjustment")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
-                activeTab === "lot_adjustment"
-                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
-                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
-              }`}
-            >
-              <span
-                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "lot_adjustment" ? "font-normal" : ""}`}
-              >
-                tune
-              </span>
-              <span
-                className={`font-semibold text-xs hidden whitespace-nowrap ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Adjustment Lot
-              </span>
-            </button>
-          )}
-
-          {hasAccessTab && (
-            <button
-              onClick={() => setActiveTab("access")}
-              className={`flex items-center justify-center lg:justify-start gap-3 h-13 rounded-xl transition-all ${
-                activeTab === "access"
-                  ? "bg-[#154be2]/15 text-[#154be2] shadow-[0_4px_12px_rgba(21,75,226,0.12)] ring-1 ring-[#154be2]/15 font-bold"
-                  : "text-[#8E94B7] hover:bg-white/40 hover:text-[#181a2c]"
-              }`}
-            >
-              <span
-                className={`material-symbols-outlined ml-0 lg:ml-4 ${activeTab === "access" ? "font-normal" : ""}`}
-              >
-                admin_panel_settings
-              </span>
-              <span
-                className={`font-semibold text-xs hidden ${isSidebarExpanded ? "lg:block" : ""}`}
-              >
-                Access Menu
-              </span>
-            </button>
-          )}
-        </div>
-      </div>
+        <nav
+          className={`flex-1 flex flex-col gap-1.5 py-3.5 overflow-y-auto overflow-x-hidden no-scrollbar-x ${
+            isSidebarExpanded ? "items-center lg:items-stretch px-2 lg:px-3" : "items-center px-2"
+          }`}
+        >
+          {(() => {
+            const navItems: Array<{
+              id: string;
+              icon: string;
+              label: string;
+              visible: boolean;
+              dividerAfter?: boolean;
+            }> = [
+              { id: "home", icon: "edit_note", label: "Input Activity", visible: hasHomeTab, dividerAfter: true },
+              { id: "director", icon: "workspace_premium", label: "Ringkasan Direktur", visible: hasDirectorTab },
+              { id: "overview", icon: "analytics", label: "Executive Overview", visible: hasOverviewTab },
+              { id: "partner", icon: "handshake", label: "Data Partner", visible: hasPartnerTab },
+              { id: "summary", icon: "donut_large", label: "Stock Summary", visible: hasStockTab },
+              { id: "pog", icon: "trending_up", label: "POG Tracking", visible: hasPogTab },
+              { id: "weekly", icon: "calendar_view_week", label: "Weekly Monitor", visible: hasWeeklyTab },
+              { id: "temp", icon: "database", label: "Database", visible: hasTempTab },
+              { id: "lot_adjustment", icon: "tune", label: "Adjustment Lot", visible: hasLotAdjustmentTab },
+              { id: "access", icon: "admin_panel_settings", label: "Access Menu", visible: hasAccessTab },
+            ];
+            const visibleItems = navItems.filter((item) => item.visible);
+            return visibleItems.map((item, idx) => {
+              const isActive = activeTab === item.id;
+              return (
+                <React.Fragment key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    title={item.label}
+                    aria-label={item.label}
+                    aria-current={isActive ? "page" : undefined}
+                    className={`shrink-0 flex items-center rounded-[14px] transition-all duration-150 cursor-pointer ${
+                      isSidebarExpanded
+                        ? "size-11 lg:w-full lg:h-11 lg:px-3.5 justify-center lg:justify-start lg:gap-3"
+                        : "size-11 justify-center"
+                    } ${
+                      isActive
+                        ? "bg-gradient-to-r from-[#154be2] to-cyan-500 text-white shadow-[0_6px_16px_rgba(21,75,226,0.28)] font-bold"
+                        : item.id === "home"
+                          ? "text-[#154be2] bg-[#154be2]/8 hover:bg-[#154be2]/14 font-bold"
+                          : "text-[#6c7393] hover:bg-white hover:text-[#154be2] hover:shadow-xs font-semibold"
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[21px] leading-none shrink-0">
+                      {item.icon}
+                    </span>
+                    {isSidebarExpanded && (
+                      <span className="text-xs hidden lg:block truncate">
+                        {item.label}
+                      </span>
+                    )}
+                  </button>
+                  {item.dividerAfter && idx < visibleItems.length - 1 && (
+                    <div
+                      className={`h-[1px] bg-[#154be2]/12 my-1 shrink-0 ${
+                        isSidebarExpanded ? "w-9 lg:w-full self-center" : "w-9"
+                      }`}
+                    />
+                  )}
+                </React.Fragment>
+              );
+            });
+          })()}
+        </nav>
+      </aside>
       )}
 
       <div className="flex-1 w-full min-w-0 max-w-2xl md:max-w-none mx-auto shadow-2xl md:shadow-none bg-[#fbf8ff] relative overflow-hidden md:h-full pb-24 md:pb-0">

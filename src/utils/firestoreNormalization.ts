@@ -439,7 +439,7 @@ export function buildNormalizedCollections(params: {
       area: clampStr(e.area || e.province || "-", 80, "-"),
       status: String(e.status || "").toLowerCase().includes("non") ? "Nonaktif" : "Aktif",
       _raw: e,
-      _password: String(e.password || "123").trim(),
+      _password: String(e.password || "").trim(),
     };
   });
 
@@ -697,7 +697,7 @@ export function buildNormalizedCollections(params: {
     const cl = cleanForMatch(rawLotId);
     if (!cl) return;
 
-    const shipping_date = toIsoDateStr(d.drDate || d.date) || "2026-01-01";
+    const shipping_date = toIsoDateStr(d.drDate || d.date);
     const custClean = cleanForMatch(d.channel || "");
     const partner = findPartnerByName(d.channel || "");
     const rawQty = Number(d.qty);
@@ -734,7 +734,7 @@ export function buildNormalizedCollections(params: {
 
     drDocs.push({
       doc_id: nextUniqueDrId(d.doc_id),
-      shipping_date: clampStr(shipping_date, 20, "2026-01-01"),
+      shipping_date: clampStr(shipping_date, 20, "-"),
       partner_id: partner ? partner.doc_id : null,
       lot_no: existingLot.doc_id,
       exp_date: clampStr(exp_date, 20),
@@ -993,7 +993,7 @@ export function hydrateDashboardFromNormalized(data: NormalizedDataset): {
       area: e.area,
       upline: upline ? upline.full_name : "-",
       upline_id: e.upline_id,
-      password: String((e as any).password || e._password || "123").trim(),
+      password: String((e as any).password || e._password || "").trim(),
       hasFirestorePassword: Boolean((e as any).password && String((e as any).password).trim()),
       level: String(e.role_level),
       group: e.division_group,

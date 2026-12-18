@@ -1,8 +1,9 @@
 /**
- * Global switch for local-first database mode (using local_firestore_db.json via /api/local-db/*)
- * so the application operates completely offline from Firebase without consuming Firestore quota.
+ * Global switch for database mode.
+ * Set to false so the application connects permanently to live Firebase Firestore
+ * with IndexedDB delta caching and sharded radar_bundles enabled.
  */
-export const USE_LOCAL_DB_ONLY = true;
+export const USE_LOCAL_DB_ONLY = false;
 
 export function isLocalDbOnlyMode(): boolean {
   return USE_LOCAL_DB_ONLY;

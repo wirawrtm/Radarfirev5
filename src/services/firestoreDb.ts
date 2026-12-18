@@ -86,7 +86,28 @@ import {
 } from "../utils/firestoreNormalization";
 import { cleanForMatch, extractExpFromLot, getValidCategory } from "../utils/formatters";
 import { isLikelyNetworkError } from "../utils/offlineQueue";
-import { isLocalDbOnlyMode } from "../localMode";
+import {
+  isLocalDbOnlyMode,
+} from "../localMode";
+import {
+  buildBundledWritePlan,
+  BUNDLED_COLLECTIONS,
+  commitBundlePlanEffectsToIndexAndCache,
+  getAllIndexedBundles,
+  getBundledDocIds,
+  getBundledItem,
+  getBundleModeStats,
+  hydrateBundleIndex,
+  isBundledCollectionName,
+  isBundleModeActive,
+  packCollectionsToBundles,
+  RADAR_BUNDLES_COLLECTION,
+  setBundleModeActive,
+  unpackBundlesToCollections,
+  type BundleModeStats,
+  type BundledCollectionName,
+  type RadarBundleDoc,
+} from "./firestoreBundles";
 import {
   fetchAllLocalDbCollections,
   fetchLocalDbCollection,
@@ -95,10 +116,20 @@ import {
   type LocalDbMutationRequestOp,
 } from "./localDbClient";
 
+export { getBundleModeStats, isBundleModeActive, type BundleModeStats };
+
 async function fsDocExistsAndData(
   colName: string,
   docId: string,
 ): Promise<{ exists: () => boolean; id: string; data: () => Record<string, any> | undefined }> {
+  if (isBundleModeActive() && isBundledCollectionName(colName)) {
+    const item = getBundledItem(colName, docId);
+    return {
+      exists: () => Boolean(item),
+      id: docId,
+      data: () => item || undefined,
+    };
+  }
   if (isLocalDbOnlyMode()) {
     const docData = await fetchLocalDbDoc<Record<string, any>>(colName, docId);
     return {
@@ -116,6 +147,10 @@ async function fsDocExistsAndData(
 }
 
 async function fsSetDoc(colName: string, docId: string, data: Record<string, any>): Promise<void> {
+  if (isBundleModeActive() && isBundledCollectionName(colName)) {
+    await commitInChunks([{ type: "create", colName, docId, data }], 5);
+    return;
+  }
   if (isLocalDbOnlyMode()) {
     await mutateLocalDb([{ type: "set", colName, docId, data }]);
     return;
@@ -129,6 +164,15 @@ async function fsUpdateDoc(
   data: Record<string, any>,
   opts?: { strictUpdate?: boolean },
 ): Promise<void> {
+  if (isBundleModeActive() && isBundledCollectionName(colName)) {
+    if (opts?.strictUpdate && !getBundledItem(colName, docId)) {
+      const err: any = new Error(`Document not found: ${colName}/${docId}`);
+      err.code = "not-found";
+      throw err;
+    }
+    await commitInChunks([{ type: "update", colName, docId, data }], 5);
+    return;
+  }
   if (isLocalDbOnlyMode()) {
     await mutateLocalDb([{ type: "update", colName, docId, data, strictUpdate: opts?.strictUpdate }]);
     return;
@@ -137,6 +181,10 @@ async function fsUpdateDoc(
 }
 
 async function fsDeleteDoc(colName: string, docId: string): Promise<void> {
+  if (isBundleModeActive() && isBundledCollectionName(colName)) {
+    await commitInChunks([{ type: "delete", colName, docId }], 5);
+    return;
+  }
   if (isLocalDbOnlyMode()) {
     await mutateLocalDb([{ type: "delete", colName, docId }]);
     return;
@@ -290,9 +338,9 @@ export function packHybridNameWithSku(hybridName: string, sku?: string | null): 
     .toUpperCase();
   const cleanSku = clampStr(String(sku || "").trim().toUpperCase(), 35);
   if (!cleanSku) {
-    return clampStr(baseName, 100, "ADV808");
+    return clampStr(baseName, 100, "-");
   }
-  const clampedBase = clampStr(baseName, 55, "ADV808");
+  const clampedBase = clampStr(baseName, 55, "-");
   return `${clampedBase}${SKU_DELIM}${cleanSku}`;
 }
 
@@ -494,6 +542,37 @@ function writeLastSyncMs(ms: number): void {
   }
 }
 
+const COL_SYNC_STORAGE_PREFIX = "radar_advanta_col_sync_";
+const STATIC_COLLECTION_SYNC_TTL_MS: Record<string, number> = {
+  dr_shipments: 6 * 60 * 60 * 1000, // Admin-only edits: 6h TTL in non-bundle delta mode
+  partners: 6 * 60 * 60 * 1000, // Rare edits (1 employee = 1 kiosk): 6h TTL
+  employees: 2 * 60 * 60 * 1000,
+  hybrids: 2 * 60 * 60 * 1000,
+  lots: 2 * 60 * 60 * 1000,
+  access_rules: 2 * 60 * 60 * 1000,
+  week_configs: 2 * 60 * 60 * 1000,
+};
+
+function readColSyncMs(colName: string): number {
+  try {
+    if (typeof localStorage === "undefined") return 0;
+    const raw = Number(localStorage.getItem(`${COL_SYNC_STORAGE_PREFIX}${colName}`) || "0");
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeColSyncMs(colName: string, ms: number): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(`${COL_SYNC_STORAGE_PREFIX}${colName}`, String(ms));
+    }
+  } catch {
+    // ignore storage quota
+  }
+}
+
 async function raceTimeout<T>(promise: Promise<T>, ms: number, msg: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -508,8 +587,49 @@ async function raceTimeout<T>(promise: Promise<T>, ms: number, msg: string): Pro
   }
 }
 
+function processUnpackedCollectionsToDataset(rawCollections: {
+  access_rules: any[];
+  employees: any[];
+  partners: any[];
+  hybrids: any[];
+  lots: any[];
+  dr_shipments: any[];
+  opname_logs: any[];
+  week_configs: any[];
+  weekly_commitments: any[];
+  weekly_partner_reports: any[];
+}): { dataset: NormalizedDataset; accessRules: Record<string, Record<string, boolean>> } {
+  const accessRules = parseAccessAndSkuMetaDocs(rawCollections.access_rules || []);
+  const hybrids = (rawCollections.hybrids || []).map(unpackHybridDoc);
+  const lots = enrichLotsWithSku((rawCollections.lots || []) as LotFsDoc[]);
+  const dr_shipments = enrichDrWithSku((rawCollections.dr_shipments || []) as DrShipmentFsDoc[]);
+  const opname_logs = enrichLogsWithSku((rawCollections.opname_logs || []) as OpnameLogFsDoc[]);
+  const week_configs = (rawCollections.week_configs || []).map((wc) => normalizeWeekConfigDoc(wc));
+  const weekly_commitments = (rawCollections.weekly_commitments || []).map((c) =>
+    normalizeWeeklyCommitmentDoc(c),
+  );
+  const weekly_partner_reports = (rawCollections.weekly_partner_reports || []).map((r) =>
+    normalizeWeeklyPartnerReportDoc(r),
+  );
+
+  return {
+    dataset: {
+      employees: (rawCollections.employees || []) as EmployeeFsDoc[],
+      partners: (rawCollections.partners || []) as PartnerFsDoc[],
+      hybrids,
+      lots,
+      dr_shipments,
+      opname_logs,
+      week_configs,
+      weekly_commitments,
+      weekly_partner_reports,
+    },
+    accessRules,
+  };
+}
+
 /**
- * Quota-safe check for newer updates on the server (max 2 reads per check).
+ * Quota-safe check for newer updates on the server (1 read per check).
  * Should only be called sparingly (e.g., tab focus with >= 5 min cooldown).
  */
 export async function checkHasRemoteUpdates(sinceMs: number): Promise<boolean> {
@@ -520,12 +640,13 @@ export async function checkHasRemoteUpdates(sinceMs: number): Promise<boolean> {
 
   try {
     const sinceTs = Timestamp.fromMillis(sinceMs + 2000);
-    const opnameSnap = await raceTimeout(
-      getDocs(query(collection(db, "opname_logs"), where("updatedAt", ">", sinceTs), limit(1))),
+    const targetCol = isBundleModeActive() ? RADAR_BUNDLES_COLLECTION : "opname_logs";
+    const snap = await raceTimeout(
+      getDocs(query(collection(db, targetCol), where("updatedAt", ">", sinceTs), limit(1))),
       6000,
       "Timeout checking remote updates",
     );
-    return !opnameSnap.empty;
+    return !snap.empty;
   } catch (err) {
     if (isQuotaExceededError(err)) {
       markFirestoreQuotaExceeded();
@@ -569,6 +690,19 @@ export async function fetchAllFromCacheOnly(
       return null;
     }
   }
+
+  // Prefer bundled cache if present
+  const cachedBundles = await readCachedCollection<RadarBundleDoc>(RADAR_BUNDLES_COLLECTION);
+  if (cachedBundles && cachedBundles.length > 0) {
+    hydrateBundleIndex(cachedBundles, { activate: true });
+    const unpacked = unpackBundlesToCollections(cachedBundles);
+    const processed = processUnpackedCollectionsToDataset(unpacked);
+    return {
+      ...processed,
+      syncMode: "cache",
+    };
+  }
+
   const readCacheCol = async <T,>(colName: string): Promise<T[]> => {
     const cached = await readColFromLocalCache<T>(colName, user);
     return cached || [];
@@ -716,17 +850,37 @@ async function fetchCollectionViaRest<T>(colName: string, user?: User | null): P
 /**
  * Lightweight single-collection fetch for employee login verification so a mistyped
  * password never triggers a full 10-collection Firestore download.
+ * Uses sharded employee bundles (~4 reads instead of 190 reads) when migrated.
  */
 export async function fetchEmployeesOnlyFirestore(
   user: User | null,
 ): Promise<EmployeeFsDoc[]> {
   if (isLocalDbOnlyMode()) {
+    const localBundles = await fetchLocalDbCollection<RadarBundleDoc>(RADAR_BUNDLES_COLLECTION);
+    if (localBundles.length > 0) {
+      const empBundles = localBundles.filter((b) => b.col === "employees");
+      if (empBundles.length > 0) {
+        return unpackBundlesToCollections(empBundles).employees as EmployeeFsDoc[];
+      }
+    }
     const docs = await fetchLocalDbCollection<EmployeeFsDoc>("employees");
     void writeCachedCollection("employees", docs as Array<Record<string, any>>);
     return docs;
   }
+
+  const readEmployeesFromCache = async (): Promise<EmployeeFsDoc[] | null> => {
+    const cachedBundles = await readCachedCollection<RadarBundleDoc>(RADAR_BUNDLES_COLLECTION);
+    if (cachedBundles && cachedBundles.length > 0) {
+      const empBundles = cachedBundles.filter((b) => b.col === "employees");
+      if (empBundles.length > 0) {
+        return unpackBundlesToCollections(empBundles).employees as EmployeeFsDoc[];
+      }
+    }
+    return readColFromLocalCache<EmployeeFsDoc>("employees", user);
+  };
+
   if (isFirestoreQuotaCooldownActive()) {
-    const cached = await readColFromLocalCache<EmployeeFsDoc>("employees", user);
+    const cached = await readEmployeesFromCache();
     if (cached && cached.length > 0) return cached;
     const err: any = new Error("Quota exceeded (Firestore daily read limit reached).");
     err.code = "resource-exhausted";
@@ -734,6 +888,26 @@ export async function fetchEmployeesOnlyFirestore(
   }
 
   try {
+    // Check bundled employees first (~4 reads vs 190 reads)
+    try {
+      const bundleSnap = await raceTimeout(
+        getDocs(query(collection(db, RADAR_BUNDLES_COLLECTION), where("col", "==", "employees"))),
+        8000,
+        "Koneksi lambat / timeout saat memuat bundel employees.",
+      );
+      if (!bundleSnap.empty) {
+        const empBundles = bundleSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) })) as RadarBundleDoc[];
+        const unpacked = unpackBundlesToCollections(empBundles).employees as EmployeeFsDoc[];
+        if (unpacked.length > 0) {
+          void writeCachedCollection("employees", unpacked as Array<Record<string, any>>);
+          return unpacked;
+        }
+      }
+    } catch (bundleErr) {
+      if (isQuotaExceededError(bundleErr)) throw bundleErr;
+      // Ignore permission-denied on radar_bundles if rules aren't published yet; fallback cleanly below
+    }
+
     const snap = await raceTimeout(
       getDocs(getScopedQuery("employees", user)),
       10000,
@@ -745,11 +919,11 @@ export async function fetchEmployeesOnlyFirestore(
   } catch (err) {
     if (isQuotaExceededError(err)) {
       markFirestoreQuotaExceeded();
-      const cached = await readColFromLocalCache<EmployeeFsDoc>("employees", user);
+      const cached = await readEmployeesFromCache();
       if (cached && cached.length > 0) return cached;
       throw err;
     }
-    const cached = await readColFromLocalCache<EmployeeFsDoc>("employees", user);
+    const cached = await readEmployeesFromCache();
     if (cached && cached.length > 0) return cached;
     throw err;
   }
@@ -757,10 +931,24 @@ export async function fetchEmployeesOnlyFirestore(
 
 export async function fetchAllFirestoreData(
   user: User | null,
-  options?: { forceFull?: boolean },
+  options?: { forceFull?: boolean; skipNetworkIfFreshMs?: number },
 ): Promise<FirestoreAllData> {
   if (isLocalDbOnlyMode()) {
     const { collections } = await fetchAllLocalDbCollections();
+    const localBundles = (collections.radar_bundles || []) as RadarBundleDoc[];
+    if (localBundles.length > 0) {
+      hydrateBundleIndex(localBundles, { activate: true });
+      const unpacked = unpackBundlesToCollections(localBundles);
+      const processed = processUnpackedCollectionsToDataset(unpacked);
+      writeLastSyncMs(Date.now());
+      return {
+        ...processed,
+        syncMode: "full",
+        quotaExceeded: false,
+      };
+    }
+
+    setBundleModeActive(false);
     const accessDocs = collections.access_rules || [];
     const employees = (collections.employees || []) as EmployeeFsDoc[];
     const partners = (collections.partners || []) as PartnerFsDoc[];
@@ -853,6 +1041,7 @@ export async function fetchAllFirestoreData(
     try {
       const docs = await attemptSdkFetch();
       void writeCachedCollection(colName, docs as Array<Record<string, any>>);
+      writeColSyncMs(colName, Date.now());
       return docs;
     } catch (err) {
       if (isQuotaExceededError(err)) {
@@ -918,7 +1107,7 @@ export async function fetchAllFirestoreData(
   const fetchColCachePlusDelta = async <T extends { doc_id: string }>(
     colName: string,
     sinceTs: Timestamp,
-    colOpts?: { optional?: boolean },
+    colOpts?: { optional?: boolean; ttlMs?: number },
   ): Promise<T[] | null> => {
     try {
       const cachedDocs = await readColFromLocalCache<T>(colName, user);
@@ -929,6 +1118,13 @@ export async function fetchAllFirestoreData(
       (cachedDocs || []).forEach((d) => {
         if (d?.doc_id) merged.set(d.doc_id, d);
       });
+
+      if (colOpts?.ttlMs && merged.size > 0) {
+        const lastColSyncMs = readColSyncMs(colName);
+        if (lastColSyncMs > 0 && nowMs - lastColSyncMs < colOpts.ttlMs) {
+          return Array.from(merged.values());
+        }
+      }
 
       if (quotaExceededInCycle) {
         usedCacheFallback = true;
@@ -949,6 +1145,7 @@ export async function fetchAllFirestoreData(
         if (!deltaSnap.empty) {
           void writeCachedCollection(colName, mergedArr as Array<Record<string, any>>);
         }
+        writeColSyncMs(colName, nowMs);
         return mergedArr;
       } catch (deltaErr) {
         if (isQuotaExceededError(deltaErr)) {
@@ -972,11 +1169,129 @@ export async function fetchAllFirestoreData(
     }
   };
 
+  const tryFetchBundlesFull = async (): Promise<FirestoreAllData | null> => {
+    try {
+      const bundles = await fetchColFull<RadarBundleDoc>(RADAR_BUNDLES_COLLECTION, {
+        optional: true,
+      });
+      if (!bundles || bundles.length === 0) {
+        return null;
+      }
+      hydrateBundleIndex(bundles, { activate: true });
+      const unpacked = unpackBundlesToCollections(bundles);
+      const processed = processUnpackedCollectionsToDataset(unpacked);
+      writeLastSyncMs(nowMs);
+      return {
+        ...processed,
+        syncMode: "full",
+        quotaExceeded: false,
+      };
+    } catch (bundleErr) {
+      if (isQuotaExceededError(bundleErr)) throw bundleErr;
+      // Permission-denied before updated rules are published falls back cleanly to legacy collections
+      return null;
+    }
+  };
+
   const nowMs = Date.now();
   const lastSyncMs = !options?.forceFull ? readLastSyncMs() : 0;
 
+  if (
+    !options?.forceFull &&
+    options?.skipNetworkIfFreshMs &&
+    options.skipNetworkIfFreshMs > 0 &&
+    lastSyncMs > 0 &&
+    nowMs - lastSyncMs < options.skipNetworkIfFreshMs
+  ) {
+    const freshCached = await fetchAllFromCacheOnly(user);
+    if (
+      freshCached &&
+      (freshCached.dataset.employees.length > 0 ||
+        freshCached.dataset.partners.length > 0 ||
+        freshCached.dataset.dr_shipments.length > 0)
+    ) {
+      return {
+        ...freshCached,
+        syncMode: "delta",
+        quotaExceeded: false,
+      };
+    }
+  }
+
   if (lastSyncMs > 0) {
     const sinceTs = Timestamp.fromMillis(Math.max(0, lastSyncMs - 5000));
+
+    // Bundle-aware Delta Sync (1 query across all collections instead of 10!)
+    const cachedBundles = await readCachedCollection<RadarBundleDoc>(RADAR_BUNDLES_COLLECTION);
+    if (cachedBundles && cachedBundles.length > 0) {
+      hydrateBundleIndex(cachedBundles, { activate: true });
+      const merged = new Map<string, RadarBundleDoc>();
+      cachedBundles.forEach((b) => {
+        if (b?.doc_id) merged.set(b.doc_id, b);
+      });
+
+      let bundleUsedCacheFallback = false;
+      if (quotaExceededInCycle) {
+        bundleUsedCacheFallback = true;
+      } else {
+        try {
+          const deltaSnap = await raceTimeout(
+            getDocs(query(collection(db, RADAR_BUNDLES_COLLECTION), where("updatedAt", ">", sinceTs))),
+            10000,
+            "Delta query timeout (radar_bundles)",
+          );
+          deltaSnap.docs.forEach((d) => {
+            merged.set(d.id, { doc_id: d.id, ...(d.data() as any) } as RadarBundleDoc);
+          });
+          if (!deltaSnap.empty) {
+            const mergedArr = Array.from(merged.values());
+            hydrateBundleIndex(mergedArr, { activate: true });
+            void writeCachedCollection(
+              RADAR_BUNDLES_COLLECTION,
+              mergedArr as Array<Record<string, any>>,
+            );
+          }
+        } catch (deltaErr) {
+          if (isQuotaExceededError(deltaErr)) {
+            recordQuotaError(deltaErr);
+          }
+          bundleUsedCacheFallback = true;
+        }
+      }
+
+      if (!bundleUsedCacheFallback && !quotaExceededInCycle) {
+        writeLastSyncMs(nowMs);
+      }
+      const finalBundles = Array.from(merged.values());
+      const unpacked = unpackBundlesToCollections(finalBundles);
+      const processed = processUnpackedCollectionsToDataset(unpacked);
+      return {
+        ...processed,
+        syncMode: bundleUsedCacheFallback || quotaExceededInCycle ? "cache" : "delta",
+        quotaExceeded: quotaExceededInCycle,
+      };
+    }
+
+    // Legacy client auto-upgrade probe (1 read): if Admin migrated server to radar_bundles, switch seamlessly!
+    if (!quotaExceededInCycle) {
+      try {
+        const probe = await raceTimeout(
+          getDocs(query(collection(db, RADAR_BUNDLES_COLLECTION), limit(1))),
+          6000,
+          "Probe timeout (radar_bundles)",
+        );
+        if (!probe.empty) {
+          const upgraded = await tryFetchBundlesFull();
+          if (upgraded) return upgraded;
+        }
+      } catch (probeErr) {
+        if (isQuotaExceededError(probeErr)) {
+          recordQuotaError(probeErr);
+        }
+        // Fallback to legacy delta sync cleanly
+      }
+    }
+
     const [
       deltaEmployees,
       deltaPartners,
@@ -989,14 +1304,29 @@ export async function fetchAllFirestoreData(
       deltaWeeklyCommitments,
       deltaWeeklyPartnerReports,
     ] = await Promise.all([
-      fetchColCachePlusDelta<EmployeeFsDoc>("employees", sinceTs),
-      fetchColCachePlusDelta<PartnerFsDoc>("partners", sinceTs),
-      fetchColCachePlusDelta<HybridFsDoc>("hybrids", sinceTs),
-      fetchColCachePlusDelta<LotFsDoc>("lots", sinceTs),
-      fetchColCachePlusDelta<DrShipmentFsDoc>("dr_shipments", sinceTs),
+      fetchColCachePlusDelta<EmployeeFsDoc>("employees", sinceTs, {
+        ttlMs: STATIC_COLLECTION_SYNC_TTL_MS.employees,
+      }),
+      fetchColCachePlusDelta<PartnerFsDoc>("partners", sinceTs, {
+        ttlMs: STATIC_COLLECTION_SYNC_TTL_MS.partners,
+      }),
+      fetchColCachePlusDelta<HybridFsDoc>("hybrids", sinceTs, {
+        ttlMs: STATIC_COLLECTION_SYNC_TTL_MS.hybrids,
+      }),
+      fetchColCachePlusDelta<LotFsDoc>("lots", sinceTs, {
+        ttlMs: STATIC_COLLECTION_SYNC_TTL_MS.lots,
+      }),
+      fetchColCachePlusDelta<DrShipmentFsDoc>("dr_shipments", sinceTs, {
+        ttlMs: STATIC_COLLECTION_SYNC_TTL_MS.dr_shipments,
+      }),
       fetchColCachePlusDelta<OpnameLogFsDoc>("opname_logs", sinceTs),
-      fetchColCachePlusDelta<any>("access_rules", sinceTs),
-      fetchColCachePlusDelta<WeekConfigFsDoc>("week_configs", sinceTs, { optional: true }),
+      fetchColCachePlusDelta<any>("access_rules", sinceTs, {
+        ttlMs: STATIC_COLLECTION_SYNC_TTL_MS.access_rules,
+      }),
+      fetchColCachePlusDelta<WeekConfigFsDoc>("week_configs", sinceTs, {
+        optional: true,
+        ttlMs: STATIC_COLLECTION_SYNC_TTL_MS.week_configs,
+      }),
       fetchColCachePlusDelta<WeeklyCommitmentFsDoc>("weekly_commitments", sinceTs, { optional: true }),
       fetchColCachePlusDelta<WeeklyPartnerReportFsDoc>("weekly_partner_reports", sinceTs, { optional: true }),
     ]);
@@ -1040,6 +1370,7 @@ export async function fetchAllFirestoreData(
       if (!usedCacheFallback && !quotaExceededInCycle) {
         writeLastSyncMs(nowMs);
       }
+      setBundleModeActive(false);
       const accessRules = parseAccessAndSkuMetaDocs(finalAccessDocs);
       const hybrids = finalHybrids.map(unpackHybridDoc);
       const lots = enrichLotsWithSku(finalLots);
@@ -1080,6 +1411,14 @@ export async function fetchAllFirestoreData(
   }
 
   try {
+    // Prefer sharded radar_bundles (~120 reads instead of 5,170+ reads!)
+    const bundledResult = await tryFetchBundlesFull();
+    if (bundledResult) {
+      return bundledResult;
+    }
+
+    setBundleModeActive(false);
+
     // Preflight a single collection so unpublished rules or exhausted quota fail cleanly in 1 request
     const accessDocs = await fetchColFull<any>("access_rules");
 
@@ -1312,6 +1651,60 @@ async function commitInChunks(
 ) {
   if (ops.length === 0) return;
 
+  // When Bundle Mode is active, coalesce bundled-collection operations into radar_bundles
+  // using dot-path updates and deleteField() while passing non-bundled collections through.
+  if (isBundleModeActive()) {
+    const inferredOwnerUid =
+      ops.find((o) => o?.data?.ownerUid)?.data?.ownerUid || "public";
+    const plan = buildBundledWritePlan(ops, String(inferredOwnerUid));
+
+    if (plan.bundleOps.length > 0) {
+      await commitRawOpsInChunks(
+        plan.bundleOps,
+        5,
+        getDiagnosticContext,
+        {
+          ...options,
+          skipLocalCacheForCol: RADAR_BUNDLES_COLLECTION,
+        },
+      );
+      await commitBundlePlanEffectsToIndexAndCache(plan.bundleOps, {
+        skipIdbPersist: isLocalDbOnlyMode(),
+      });
+    }
+
+    if (plan.passthroughOps.length > 0) {
+      await commitRawOpsInChunks(
+        plan.passthroughOps,
+        chunkSize,
+        getDiagnosticContext,
+        options,
+      );
+    }
+    return;
+  }
+
+  await commitRawOpsInChunks(ops, chunkSize, getDiagnosticContext, options);
+}
+
+async function commitRawOpsInChunks(
+  ops: Array<{
+    type: "create" | "update" | "delete";
+    colName: string;
+    docId: string;
+    data?: Record<string, any>;
+  }>,
+  chunkSize = 6,
+  getDiagnosticContext?: (op: {
+    type: "create" | "update" | "delete";
+    colName: string;
+    docId: string;
+    data?: Record<string, any>;
+  }) => string | undefined,
+  options?: { suppressPermissionLog?: boolean; skipLocalCacheForCol?: string },
+) {
+  if (ops.length === 0) return;
+
   const chunks: Array<typeof ops> = [];
   for (let i = 0; i < ops.length; i += chunkSize) {
     chunks.push(ops.slice(i, i + chunkSize));
@@ -1362,6 +1755,9 @@ async function commitInChunks(
   const syncLocalCacheAfterSlice = async (slice: typeof ops) => {
     const deletesByCol = new Map<string, string[]>();
     for (const op of slice) {
+      if (options?.skipLocalCacheForCol && op.colName === options.skipLocalCacheForCol) {
+        continue;
+      }
       if (op.type === "delete") {
         const list = deletesByCol.get(op.colName) || [];
         list.push(op.docId);
@@ -1476,6 +1872,14 @@ async function resolveServerExistingDocIds(
   const existing = new Set<string>();
   if (uniqueIds.length === 0) return existing;
 
+  if (isBundleModeActive() && isBundledCollectionName(colName)) {
+    const bundledIds = getBundledDocIds(colName);
+    uniqueIds.forEach((id) => {
+      if (bundledIds.has(id)) existing.add(id);
+    });
+    return existing;
+  }
+
   if (isLocalDbOnlyMode()) {
     const docs = await fetchLocalDbCollection<{ doc_id?: string }>(colName);
     const idSet = new Set(docs.map((d) => toValidDocId(String(d?.doc_id || ""), "")).filter(Boolean));
@@ -1534,6 +1938,9 @@ async function resolveServerExistingDocIds(
 }
 
 async function getExistingDocIds(colName: string, user?: User | null): Promise<Set<string>> {
+  if (isBundleModeActive() && isBundledCollectionName(colName)) {
+    return getBundledDocIds(colName);
+  }
   if (isLocalDbOnlyMode()) {
     const docs = await fetchLocalDbCollection<{ doc_id?: string }>(colName);
     return new Set(docs.map((d) => String(d?.doc_id || "")).filter(Boolean));
@@ -1683,7 +2090,7 @@ export async function migrateNormalizedDatasetToFirestore(
         province: clampStr(e.province, 80, "-"),
         area: clampStr(e.area, 80, "-"),
         status: e.status === "Nonaktif" ? "Nonaktif" : "Aktif",
-        password: clampStr((e as any).password || e._password || "123", 80, "123"),
+        password: clampStr((e as any).password || e._password || "", 80),
         ownerUid,
       },
     });
@@ -1772,7 +2179,7 @@ export async function migrateNormalizedDatasetToFirestore(
       docId,
       data: {
         doc_id: docId,
-        shipping_date: clampStr(dr.shipping_date, 20, "2026-01-01"),
+        shipping_date: clampStr(dr.shipping_date, 20, "-"),
         partner_id: dr.partner_id ? toValidDocId(dr.partner_id) : null,
         lot_no: toValidDocId(dr.lot_no),
         exp_date: clampStr(dr.exp_date, 20),
@@ -2036,7 +2443,7 @@ export async function upsertEmployeeFirestore(
     area: clampStr(emp.area, 80, "-"),
     status: emp.status === "Nonaktif" ? "Nonaktif" : "Aktif",
     ...(emp.password !== undefined || emp._password !== undefined
-      ? { password: clampStr(emp.password || emp._password || "123", 80, "123") }
+      ? { password: clampStr(emp.password || emp._password || "", 80) }
       : {}),
   };
 
@@ -2161,7 +2568,7 @@ export async function saveUploadedDrToFirestore(
     const rowSku = clampStr(row.sku, 80);
 
     // 1. Ensure Hybrid
-    const hybName = clampStr(String(row.hybrid || "ADV808").toUpperCase(), 100, "ADV808");
+    const hybName = clampStr(String(row.hybrid || "UNKNOWN").toUpperCase(), 100, "UNKNOWN");
     const hybKey = cleanForMatch(hybName);
     let hybDoc = existingHybridsByClean.get(hybKey);
     if (!hybDoc && !createdHybridKeys.has(hybKey)) {
@@ -2234,7 +2641,7 @@ export async function saveUploadedDrToFirestore(
     }
 
     // 3. Aggregate Lot delta atomically per lotNo
-    const shippingDate = clampStr(toIsoDateStr(row.drDate), 20, "2026-01-01");
+    const shippingDate = clampStr(toIsoDateStr(row.drDate), 20, "-");
     const expDate = clampStr(toIsoDateStr(row.expired || extractExpFromLot(row.lot)), 20);
     const rawQty = Number(row.qty);
     const qtyKg = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 0;
@@ -2399,6 +2806,12 @@ export async function saveBatchActivityToFirestore(
   // Verify existence using local IndexedDB cache first to avoid wasting daily read quota
   let detectedQuotaExceeded = false;
   const checkLiveDoc = async (colName: string, docId: string) => {
+    if (isBundleModeActive() && isBundledCollectionName(colName)) {
+      const bundledItem = getBundledItem(colName, docId);
+      return bundledItem
+        ? { exists: () => true, data: () => bundledItem }
+        : { exists: () => false, data: () => undefined };
+    }
     if (isLocalDbOnlyMode()) {
       const localDoc = await fetchLocalDbDoc<Record<string, any>>(colName, docId);
       return localDoc
@@ -2518,8 +2931,8 @@ export async function saveBatchActivityToFirestore(
         ? rawHybrid
         : lotUpper.startsWith("PL52B") || lotUpper.startsWith("PJ52B")
           ? "MADU 59"
-          : "ADV808";
-    const hybName = clampStr(inferredHybrid.toUpperCase(), 100, "ADV808");
+          : "UNKNOWN";
+    const hybName = clampStr(inferredHybrid.toUpperCase(), 100, "UNKNOWN");
     const hybClean = cleanForMatch(hybName);
     let hyb = existingHybrids.get(hybClean);
     if (hyb && !verifiedHybridIds.has(hyb.doc_id)) {
@@ -2795,6 +3208,13 @@ export async function saveBatchActivityToFirestore(
 
     const recreateOpnameDocCleanly = async (op: (typeof stage3Logs)[number]) => {
       const baseFull = op.fullCleanData || op.data || {};
+      if (isBundleModeActive()) {
+        await commitInChunks(
+          [{ type: "create", colName: "opname_logs", docId: op.docId, data: baseFull }],
+          5,
+        );
+        return;
+      }
       const fullPayload: Record<string, any> = {
         ...baseFull,
         createdAt: serverTimestamp(),
@@ -3182,7 +3602,7 @@ export async function resolvePartnerIdByName(
     pic_employee_id: null,
     pic_name: "-",
     division_group: "Field Corn",
-    province: "Central Java",
+    province: "-",
     area: "-",
   };
 
@@ -3201,7 +3621,7 @@ export async function resolvePartnerIdByName(
           pic_employee_id: null,
           pic_name: "-",
           division_group: "Field Corn",
-          province: "Central Java",
+          province: "-",
           area: "-",
           ownerUid: user?.uid || "public",
           createdAt: serverTimestamp(),
@@ -3244,7 +3664,7 @@ export async function addDrShipmentFirestore(
   if (!lotNo) throw new Error("Nomor Lot wajib diisi.");
   const skuVal = clampStr(params.sku, 80);
 
-  const shippingDate = clampStr(parseDDMMYYYYToIso(params.shipping_date), 20, "2026-01-01");
+  const shippingDate = clampStr(parseDDMMYYYYToIso(params.shipping_date), 20, "-");
   const resolvedPartnerId = params.partner_id
     ? toValidDocId(params.partner_id)
     : await resolvePartnerIdByName(user, params.partner_name || "", params.existingPartners);
@@ -3726,7 +4146,7 @@ export async function bulkAddDrShipmentsFirestore(
     const lotNo = toValidDocId(String(r.lot_no || "").toUpperCase(), "");
     if (!lotNo) continue;
 
-    const shippingDate = clampStr(parseDDMMYYYYToIso(r.shipping_date), 20, "2026-01-01");
+    const shippingDate = clampStr(parseDDMMYYYYToIso(r.shipping_date), 20, "-");
     const resolvedPartnerId = r.partner_id
       ? toValidDocId(r.partner_id)
       : await resolvePartnerIdByName(user, r.partner_name || "", existingPartners);
@@ -4110,14 +4530,14 @@ export async function bulkAddEmployeesFirestore(
         province: clampStr(r.province, 80, "-"),
         area: clampStr(r.area || r.province, 80, "-"),
         status: "Aktif",
-        password: clampStr(r.password || "123", 80, "123"),
+        password: clampStr(r.password || "", 80),
         ownerUid,
       },
     });
     createdCreds.push({
       doc_id: docId,
       username,
-      password: String(r.password || "123"),
+      password: String(r.password || ""),
     });
   }
 
@@ -4274,7 +4694,7 @@ export async function bulkUpdateDrShipmentsFirestore(
     const lotNo = toValidDocId(String(r.lot_no || "").toUpperCase(), "");
     if (!docId || !lotNo) continue;
 
-    const shippingDate = clampStr(parseDDMMYYYYToIso(r.shipping_date), 20, "2026-01-01");
+    const shippingDate = clampStr(parseDDMMYYYYToIso(r.shipping_date), 20, "-");
     const resolvedPartnerId = r.partner_id
       ? toValidDocId(r.partner_id)
       : await resolvePartnerIdByName(user, r.partner_name || "", existingPartners);
@@ -4591,7 +5011,7 @@ export async function bulkUpdateEmployeesFirestore(
         area: clampStr(r.area || r.province, 80, "-"),
         status: r.status === "Nonaktif" ? "Nonaktif" : "Aktif",
         ...(r.password !== undefined
-          ? { password: clampStr(r.password || "123", 80, "123") }
+          ? { password: clampStr(r.password || "", 80) }
           : {}),
       },
     });
@@ -5375,7 +5795,7 @@ export async function saveLotAdjustmentsFirestore(
                 ? r.matchedEmp.division_group
                 : existingPartner.division_group,
             ),
-            province: clampStr(existingPartner.province || r.matchedEmp?.province || "Central Java", 80),
+            province: clampStr(existingPartner.province || r.matchedEmp?.province || "-", 80),
             area: clampStr(existingPartner.area || r.matchedEmp?.area || "-", 80),
           },
         });
@@ -5397,7 +5817,7 @@ export async function saveLotAdjustmentsFirestore(
             ? r.matchedEmp.division_group
             : "Field Corn",
         ),
-        province: clampStr(r.matchedEmp?.province || "Central Java", 80),
+        province: clampStr(r.matchedEmp?.province || "-", 80),
         area: clampStr(r.matchedEmp?.area || "-", 80),
       };
       partnerByCleanName.set(cleanCh, newPartnerObj);
@@ -5916,7 +6336,13 @@ export async function saveWeeklyPartnerReportCellFirestore(
   }
 
   let existsOnServer = false;
-  if (isLocalDbOnlyMode()) {
+  if (isBundleModeActive()) {
+    const bundledReport = getBundledItem("weekly_partner_reports", reportDocId);
+    if (bundledReport) {
+      existsOnServer = true;
+      rawExisting = { doc_id: reportDocId, ...bundledReport };
+    }
+  } else if (isLocalDbOnlyMode()) {
     const localDoc = await fetchLocalDbDoc<Record<string, any>>("weekly_partner_reports", reportDocId);
     if (localDoc) {
       existsOnServer = true;
@@ -6171,7 +6597,9 @@ export async function reconcileMonthEndPartnerHybridFirestore(
   const reportRef = isLocalDbOnlyMode() ? null : doc(db, "weekly_partner_reports", reportDocId);
   let existsOnServer = Boolean(weeklyDoc);
   if (!existsOnServer) {
-    if (isLocalDbOnlyMode()) {
+    if (isBundleModeActive()) {
+      existsOnServer = Boolean(getBundledItem("weekly_partner_reports", reportDocId));
+    } else if (isLocalDbOnlyMode()) {
       const localDoc = await fetchLocalDbDoc("weekly_partner_reports", reportDocId);
       existsOnServer = Boolean(localDoc);
     } else if (reportRef) {
@@ -6224,7 +6652,7 @@ export async function reconcileMonthEndPartnerHybridFirestore(
   });
 
   try {
-    if (isLocalDbOnlyMode()) {
+    if (isBundleModeActive() || isLocalDbOnlyMode()) {
       if (existsOnServer) {
         await fsUpdateDoc("weekly_partner_reports", reportDocId, {
           partner_id: partnerId,
@@ -6795,6 +7223,235 @@ export async function deleteLoginLogDocsFirestore(docIds: string[]): Promise<voi
     await raceTimeout(batch.commit(), 8000, "Timeout menghapus login_logs");
   }
 }
+
+/**
+ * One-time / on-demand migration that packs all 10 normalized collections into sharded
+ * `radar_bundles` documents (~120 docs total instead of ~5,170 docs) to cut Firestore reads by ~97%.
+ * Legacy collections are left completely intact as backup.
+ */
+export async function migrateToBundlesFirestore(
+  user: User | null | undefined,
+  dataset?: NormalizedDataset | null,
+  accessRules?: Record<string, Record<string, boolean>> | null,
+  onStage?: (msg: string) => void,
+): Promise<{ bundleCount: number; totalItems: number; totalWrites: number }> {
+  const ownerUid = toValidDocId(user?.uid || "public", "public");
+  onStage?.("Menyiapkan data untuk dikemas ke radar_bundles...");
+
+  const rawCollections: Partial<Record<BundledCollectionName, Array<Record<string, any>>>> = {};
+
+  if (isLocalDbOnlyMode()) {
+    const { collections } = await fetchAllLocalDbCollections();
+    for (const col of BUNDLED_COLLECTIONS) {
+      rawCollections[col] = Array.isArray(collections[col]) ? collections[col] : [];
+    }
+  } else {
+    let sourceDs = dataset || null;
+    let sourceAccess = accessRules || null;
+
+    if (!sourceDs) {
+      onStage?.("Mengunduh data sumber dari koleksi standar...");
+      const [
+        empSnap,
+        prtSnap,
+        hybSnap,
+        lotSnap,
+        drSnap,
+        logSnap,
+        accSnap,
+        wcSnap,
+        cmtSnap,
+        wprSnap,
+      ] = await Promise.all([
+        getDocs(collection(db, "employees")),
+        getDocs(collection(db, "partners")),
+        getDocs(collection(db, "hybrids")),
+        getDocs(collection(db, "lots")),
+        getDocs(collection(db, "dr_shipments")),
+        getDocs(collection(db, "opname_logs")),
+        getDocs(collection(db, "access_rules")),
+        getDocs(collection(db, "week_configs")),
+        getDocs(collection(db, "weekly_commitments")),
+        getDocs(collection(db, "weekly_partner_reports")),
+      ]);
+
+      rawCollections.employees = empSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+      rawCollections.partners = prtSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+      rawCollections.hybrids = hybSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+      rawCollections.lots = lotSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+      rawCollections.dr_shipments = drSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+      rawCollections.opname_logs = logSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+      rawCollections.access_rules = accSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+      rawCollections.week_configs = wcSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+      rawCollections.weekly_commitments = cmtSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+      rawCollections.weekly_partner_reports = wprSnap.docs.map((d) => ({ doc_id: d.id, ...(d.data() as any) }));
+    } else {
+      const accessDocs: Array<Record<string, any>> = [];
+      for (const [position, perms] of Object.entries(sourceAccess || {})) {
+        const cleanPos = String(position || "").trim();
+        if (!cleanPos) continue;
+        accessDocs.push({
+          doc_id: toValidDocId(cleanPos, "ROLE"),
+          position: clampStr(cleanPos, 100),
+          home: Boolean(perms?.home),
+          partner: Boolean(perms?.partner),
+          stock: Boolean(perms?.stock),
+          pog: Boolean(perms?.pog),
+          overview: Boolean(perms?.overview),
+          analyze: perms?.analyze !== undefined ? Boolean(perms.analyze) : true,
+          temp: Boolean(perms?.temp),
+          access: Boolean(perms?.access),
+          ownerUid,
+        });
+      }
+
+      rawCollections.access_rules = accessDocs;
+      rawCollections.employees = stripLocalOnlyDocs(sourceDs.employees) as Array<Record<string, any>>;
+      rawCollections.partners = stripLocalOnlyDocs(sourceDs.partners) as Array<Record<string, any>>;
+      rawCollections.hybrids = stripLocalOnlyDocs(sourceDs.hybrids) as Array<Record<string, any>>;
+      rawCollections.lots = stripLocalOnlyDocs(sourceDs.lots) as Array<Record<string, any>>;
+      rawCollections.dr_shipments = stripLocalOnlyDocs(sourceDs.dr_shipments) as Array<Record<string, any>>;
+      rawCollections.opname_logs = stripLocalOnlyDocs(sourceDs.opname_logs) as Array<Record<string, any>>;
+      rawCollections.week_configs = stripLocalOnlyDocs(sourceDs.week_configs) as Array<Record<string, any>>;
+      rawCollections.weekly_commitments = stripLocalOnlyDocs(sourceDs.weekly_commitments) as Array<Record<string, any>>;
+      rawCollections.weekly_partner_reports = stripLocalOnlyDocs(sourceDs.weekly_partner_reports) as Array<Record<string, any>>;
+    }
+  }
+
+  onStage?.("Mengemas dokumen menjadi bundel hemat kuota...");
+  const packedBundles = packCollectionsToBundles(rawCollections, ownerUid);
+  const totalItems = packedBundles.reduce(
+    (sum, b) => sum + Object.keys(b.items || {}).length,
+    0,
+  );
+
+  // Check existing radar_bundles so we update existing bundle docs cleanly & remove stale ones
+  const existingMap = new Map<string, RadarBundleDoc>();
+  if (isLocalDbOnlyMode()) {
+    const curLocal = await fetchLocalDbCollection<RadarBundleDoc>(RADAR_BUNDLES_COLLECTION);
+    curLocal.forEach((b) => {
+      if (b?.doc_id) existingMap.set(b.doc_id, b);
+    });
+  } else {
+    try {
+      const snap = await raceTimeout(
+        getDocs(collection(db, RADAR_BUNDLES_COLLECTION)),
+        12000,
+        "Timeout membaca bundel lama.",
+      );
+      snap.docs.forEach((d) => {
+        existingMap.set(d.id, { doc_id: d.id, ...(d.data() as any) } as RadarBundleDoc);
+      });
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        notifyFirestoreRulesAlert({
+          operationType: OperationType.LIST,
+          path: RADAR_BUNDLES_COLLECTION,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+      throw err;
+    }
+  }
+
+  const writeOps: Array<{
+    type: "create" | "update" | "delete";
+    colName: string;
+    docId: string;
+    data?: Record<string, any>;
+  }> = [];
+
+  const targetIds = new Set<string>();
+  const isAdm = Boolean(user?.emailVerified && isBootstrappedAdminEmail(user.email));
+
+  for (const bundle of packedBundles) {
+    targetIds.add(bundle.doc_id);
+    const existing = existingMap.get(bundle.doc_id);
+    if (existing) {
+      const canUpdateInPlace =
+        existing.col === bundle.col &&
+        (existing.ownerUid === bundle.ownerUid || isAdm);
+      if (canUpdateInPlace) {
+        writeOps.push({
+          type: "update",
+          colName: RADAR_BUNDLES_COLLECTION,
+          docId: bundle.doc_id,
+          data: {
+            items: bundle.items,
+          },
+        });
+      } else {
+        writeOps.push({
+          type: "delete",
+          colName: RADAR_BUNDLES_COLLECTION,
+          docId: bundle.doc_id,
+        });
+        writeOps.push({
+          type: "create",
+          colName: RADAR_BUNDLES_COLLECTION,
+          docId: bundle.doc_id,
+          data: {
+            doc_id: bundle.doc_id,
+            col: bundle.col,
+            items: bundle.items,
+            ownerUid: bundle.ownerUid,
+          },
+        });
+      }
+    } else {
+      writeOps.push({
+        type: "create",
+        colName: RADAR_BUNDLES_COLLECTION,
+        docId: bundle.doc_id,
+        data: {
+          doc_id: bundle.doc_id,
+          col: bundle.col,
+          items: bundle.items,
+          ownerUid: bundle.ownerUid,
+        },
+      });
+    }
+  }
+
+  // Delete obsolete bundle docs that are no longer needed after re-packing
+  for (const oldId of existingMap.keys()) {
+    if (!targetIds.has(oldId)) {
+      writeOps.push({
+        type: "delete",
+        colName: RADAR_BUNDLES_COLLECTION,
+        docId: oldId,
+      });
+    }
+  }
+
+  const totalWrites = writeOps.length;
+  const BATCH = 5;
+  for (let i = 0; i < writeOps.length; i += BATCH) {
+    const slice = writeOps.slice(i, i + BATCH);
+    const done = Math.min(i + slice.length, writeOps.length);
+    onStage?.(`Menyimpan bundel ${done}/${writeOps.length} (${packedBundles.length} bundel)...`);
+    await commitRawOpsInChunks(slice, BATCH, undefined, {
+      skipLocalCacheForCol: RADAR_BUNDLES_COLLECTION,
+    });
+  }
+
+  hydrateBundleIndex(packedBundles, { activate: true });
+  if (!isLocalDbOnlyMode()) {
+    await writeCachedCollection(
+      RADAR_BUNDLES_COLLECTION,
+      getAllIndexedBundles() as Array<Record<string, any>>,
+    );
+  }
+  writeLastSyncMs(Date.now());
+  onStage?.(`Selesai! ${totalItems} data dikemas menjadi ${packedBundles.length} bundel.`);
+
+  return {
+    bundleCount: packedBundles.length,
+    totalItems,
+    totalWrites,
+  };
+}
+
 
 
 

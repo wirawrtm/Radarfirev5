@@ -22,18 +22,16 @@ export const SessionCheckLoader: React.FC = () => (
   </div>
 );
 
-export const DatabaseSyncLoader: React.FC<{ loadProgress: number }> = ({
-  loadProgress,
-}) => (
+export const DatabaseSyncLoader: React.FC<{ loadProgress?: number }> = () => (
   <div className="flex flex-col items-center justify-center min-h-screen supports-[min-height:100dvh]:min-h-[100dvh] bg-[#f8fafc] px-4 pb-20 animate-in fade-in duration-500">
     <div className="bg-white p-8 rounded-[32px] shadow-[0_24px_64px_rgba(24,26,44,0.06)] border border-[#e2e8f0] flex flex-col items-center max-w-sm w-full gap-6">
       <div className="relative">
-        <div className="size-24 border-4 border-[#edecff] rounded-full flex items-center justify-center">
-          <span className="text-xl font-extrabold text-primary select-none">
-            {loadProgress}%
+        <div className="size-20 border-4 border-[#edecff] rounded-full flex items-center justify-center">
+          <span className="material-symbols-outlined text-[28px] text-primary animate-pulse select-none">
+            sync
           </span>
         </div>
-        <div className="size-24 border-4 border-primary border-t-transparent rounded-full animate-spin absolute inset-0" />
+        <div className="size-20 border-4 border-primary border-t-transparent rounded-full animate-spin absolute inset-0" />
       </div>
 
       <div className="text-center w-full">
@@ -41,17 +39,8 @@ export const DatabaseSyncLoader: React.FC<{ loadProgress: number }> = ({
           Menyiapkan Data...
         </h3>
         <p className="text-[#8E94B7] text-[10px] font-bold uppercase tracking-widest select-none">
-          SINKRONISASI DATABASE
+          MEMUAT DATA FIREBASE
         </p>
-      </div>
-
-      <div className="w-full flex flex-col items-center gap-2">
-        <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden p-[1px] border border-[#f1f5f9]">
-          <div
-            className="bg-gradient-to-r from-primary to-cyan-400 h-full rounded-full transition-all duration-150 ease-out shadow-[0_2px_8px_rgba(21,75,226,0.25)]"
-            style={{ width: `${loadProgress}%` }}
-          />
-        </div>
       </div>
     </div>
   </div>

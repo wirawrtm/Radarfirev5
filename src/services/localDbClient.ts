@@ -38,6 +38,9 @@ export function serializeForLocalDb(val: any): any {
     if (methodName === "serverTimestamp") {
       return { __localServerTs: true };
     }
+    if (methodName === "deleteField") {
+      return { __localDeleteField: true };
+    }
     if (methodName === "increment") {
       const op = Number((val as any)?._operand ?? 1);
       return { __localIncrement: Number.isFinite(op) ? op : 1 };
@@ -290,6 +293,48 @@ function resolveStaticFieldMarkers(
   return incomingVal;
 }
 
+function isDeleteFieldMarker(val: any): boolean {
+  return Boolean(val && typeof val === "object" && !Array.isArray(val) && val.__localDeleteField === true);
+}
+
+function applyStaticDotPathPatch(
+  target: Record<string, any>,
+  rawKey: string,
+  rawVal: any,
+  nowMs: number,
+): void {
+  if (!rawKey) return;
+  if (!rawKey.includes(".")) {
+    if (isDeleteFieldMarker(rawVal)) {
+      delete target[rawKey];
+      return;
+    }
+    target[rawKey] = resolveStaticFieldMarkers(rawVal, target[rawKey], nowMs);
+    return;
+  }
+  const parts = rawKey.split(".").filter(Boolean);
+  if (parts.length === 0) return;
+  const deleting = isDeleteFieldMarker(rawVal);
+  let cursor: Record<string, any> = target;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const seg = parts[i];
+    const next = cursor[seg];
+    if (!next || typeof next !== "object" || Array.isArray(next)) {
+      if (deleting) return;
+      cursor[seg] = {};
+    } else {
+      cursor[seg] = { ...next };
+    }
+    cursor = cursor[seg];
+  }
+  const leaf = parts[parts.length - 1];
+  if (deleting) {
+    delete cursor[leaf];
+  } else {
+    cursor[leaf] = resolveStaticFieldMarkers(rawVal, cursor[leaf], nowMs);
+  }
+}
+
 async function applyMutationsToStaticStore(ops: LocalDbMutationRequestOp[]): Promise<number> {
   const store = await ensureStaticStore();
   const nowMs = Date.now();
@@ -324,7 +369,7 @@ async function applyMutationsToStaticStore(ops: LocalDbMutationRequestOp[]): Pro
       const merged: Record<string, any> = { ...existing, doc_id: docId };
       for (const [k, v] of Object.entries(rawData)) {
         if (v !== undefined) {
-          merged[k] = resolveStaticFieldMarkers(v, existing[k], nowMs);
+          applyStaticDotPathPatch(merged, k, v, nowMs);
         }
       }
       if (!merged.createdAt) merged.createdAt = { [TS_MARKER_KEY]: nowMs };
@@ -340,7 +385,7 @@ async function applyMutationsToStaticStore(ops: LocalDbMutationRequestOp[]): Pro
       const merged: Record<string, any> = { ...existing, doc_id: docId };
       for (const [k, v] of Object.entries(rawData)) {
         if (v !== undefined) {
-          merged[k] = resolveStaticFieldMarkers(v, existing[k], nowMs);
+          applyStaticDotPathPatch(merged, k, v, nowMs);
         }
       }
       if (!merged.createdAt) merged.createdAt = { [TS_MARKER_KEY]: nowMs };

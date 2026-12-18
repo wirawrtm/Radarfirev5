@@ -435,6 +435,33 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBundledCol(val) {
+      return val is string && val in [
+        'access_rules',
+        'employees',
+        'partners',
+        'hybrids',
+        'lots',
+        'dr_shipments',
+        'opname_logs',
+        'week_configs',
+        'weekly_commitments',
+        'weekly_partner_reports'
+      ];
+    }
+
+    function isValidRadarBundle(data) {
+      return data.keys().hasAll(['doc_id', 'col', 'items', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['doc_id', 'col', 'items', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.doc_id) &&
+        isValidBundledCol(data.col) &&
+        data.items is map &&
+        data.items.size() <= 150 &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isPublicOrAuthOwnerUid(ownerUid) {
       return ownerUid == (isSignedIn() ? request.auth.uid : 'public');
     }
@@ -769,6 +796,26 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(logId);
+    }
+
+    match /radar_bundles/{bundleId} {
+      allow get: if isValidId(bundleId);
+      allow list: if true;
+      allow create: if isValidId(bundleId) &&
+        isValidRadarBundle(incoming()) &&
+        incoming().doc_id == bundleId &&
+        (isPublicOrAuthOwnerUid(incoming().ownerUid) || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(bundleId) &&
+        isValidRadarBundle(incoming()) &&
+        incoming().doc_id == existing().doc_id &&
+        incoming().col == existing().col &&
+        (incoming().ownerUid == existing().ownerUid || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt']);
+      allow delete: if isValidId(bundleId);
     }
   }
 }

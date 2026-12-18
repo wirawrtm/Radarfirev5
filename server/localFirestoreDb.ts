@@ -15,6 +15,7 @@ export const KNOWN_COLLECTIONS = [
   "weekly_commitments",
   "weekly_partner_reports",
   "login_logs",
+  "radar_bundles",
 ] as const;
 
 export interface LocalFirestoreStore {
@@ -156,6 +157,48 @@ export function getLocalFirestoreDoc(colName: string, docId: string): Record<str
   return docs.find((d) => String(d?.doc_id || "") === target) || null;
 }
 
+function isDeleteFieldMarker(val: any): boolean {
+  return Boolean(val && typeof val === "object" && !Array.isArray(val) && val.__localDeleteField === true);
+}
+
+function applyServerDotPathPatch(
+  target: Record<string, any>,
+  rawKey: string,
+  rawVal: any,
+  nowMs: number,
+): void {
+  if (!rawKey) return;
+  if (!rawKey.includes(".")) {
+    if (isDeleteFieldMarker(rawVal)) {
+      delete target[rawKey];
+      return;
+    }
+    target[rawKey] = resolveFieldMarkers(rawVal, target[rawKey], nowMs);
+    return;
+  }
+  const parts = rawKey.split(".").filter(Boolean);
+  if (parts.length === 0) return;
+  const deleting = isDeleteFieldMarker(rawVal);
+  let cursor: Record<string, any> = target;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const seg = parts[i];
+    const next = cursor[seg];
+    if (!next || typeof next !== "object" || Array.isArray(next)) {
+      if (deleting) return;
+      cursor[seg] = {};
+    } else {
+      cursor[seg] = { ...next };
+    }
+    cursor = cursor[seg];
+  }
+  const leaf = parts[parts.length - 1];
+  if (deleting) {
+    delete cursor[leaf];
+  } else {
+    cursor[leaf] = resolveFieldMarkers(rawVal, cursor[leaf], nowMs);
+  }
+}
+
 export async function applyLocalFirestoreMutations(
   ops: LocalDbMutationOp[],
 ): Promise<{ applied: number }> {
@@ -194,7 +237,7 @@ export async function applyLocalFirestoreMutations(
       const merged: Record<string, any> = { ...existing, doc_id: docId };
       for (const [k, v] of Object.entries(rawData)) {
         if (v !== undefined) {
-          merged[k] = resolveFieldMarkers(v, existing[k], nowMs);
+          applyServerDotPathPatch(merged, k, v, nowMs);
         }
       }
       if (!merged.createdAt) merged.createdAt = { __radarFsTsMs: nowMs };
@@ -210,7 +253,7 @@ export async function applyLocalFirestoreMutations(
       const merged: Record<string, any> = { ...existing, doc_id: docId };
       for (const [k, v] of Object.entries(rawData)) {
         if (v !== undefined) {
-          merged[k] = resolveFieldMarkers(v, existing[k], nowMs);
+          applyServerDotPathPatch(merged, k, v, nowMs);
         }
       }
       if (!merged.createdAt) merged.createdAt = { __radarFsTsMs: nowMs };

@@ -64,7 +64,7 @@ export const EmployeeEditModal: React.FC<EmployeeEditModalProps> = ({
     if (item) {
       setName(String(item.name || ""));
       setEmail(String(item.user || item.email || ""));
-      setPassword(String(item.password || "123"));
+      setPassword(String(item.password || ""));
       setUpline(String(item.upline || ""));
       const rawDiv = String(item.group || userData?.group || "Field Corn").trim().toLowerCase();
       const initDiv: "Field Corn" | "Fresh Corn" | "Vegetables" | "All" =
@@ -140,9 +140,9 @@ export const EmployeeEditModal: React.FC<EmployeeEditModalProps> = ({
         email: (email || name.replace(/\s+/g, "").toLowerCase()).trim(),
         user: (email || name.replace(/\s+/g, "").toLowerCase()).trim(),
         position,
-        province: province || matchedUplineObj?.province || "Central Java",
+        province: province || matchedUplineObj?.province || "-",
         area: matchedUplineObj?.area || province || "-",
-        password: password || "123",
+        password: password.trim(),
         upline: upline || userData?.name || "-",
         level: String(levelVal),
         group,
